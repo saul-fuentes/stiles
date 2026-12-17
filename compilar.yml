@@ -1,0 +1,2472 @@
+name: Compilar app Ritmos STY v5
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Crear el proyecto
+        run: |
+          set -e
+          mkdir -p app/src/main/java/com/ritmos/sty app/src/main/assets app/src/main/res/values app/src/main/res/drawable
+          cat > settings.gradle <<'FIN_ARCHIVO_0'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "RitmosSTY"
+          include ':app'
+          FIN_ARCHIVO_0
+          cat > build.gradle <<'FIN_ARCHIVO_1'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          FIN_ARCHIVO_1
+          cat > gradle.properties <<'FIN_ARCHIVO_2'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=false
+          android.nonTransitiveRClass=true
+          FIN_ARCHIVO_2
+          cat > app/build.gradle <<'FIN_ARCHIVO_3'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.ritmos.sty'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId 'com.ritmos.sty'
+                  minSdk 23
+                  targetSdk 34
+                  versionCode 5
+                  versionName '5.0'
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          FIN_ARCHIVO_3
+          cat > app/src/main/AndroidManifest.xml <<'FIN_ARCHIVO_4'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+              <uses-permission android:name="android.permission.VIBRATE" />
+              <uses-permission android:name="android.permission.INTERNET" />
+
+              <uses-feature android:name="android.software.midi" android:required="false" />
+              <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+              <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+              <application
+                  android:label="@string/app_name"
+                  android:icon="@drawable/ic_launcher"
+                  android:allowBackup="false"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.VIEW" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <category android:name="android.intent.category.BROWSABLE" />
+                          <data android:scheme="content" />
+                          <data android:scheme="file" />
+                          <data android:host="*" />
+                          <data android:mimeType="*/*" />
+                          <data android:pathPattern=".*\\.sty"/>
+                          <data android:pathPattern=".*\\..*\\.sty"/>
+                          <data android:pathPattern=".*\\..*\\..*\\.sty"/>
+                          <data android:pathPattern=".*\\.STY"/>
+                          <data android:pathPattern=".*\\..*\\.STY"/>
+                          <data android:pathPattern=".*\\.sf2"/>
+                          <data android:pathPattern=".*\\..*\\.sf2"/>
+                          <data android:pathPattern=".*\\..*\\..*\\.sf2"/>
+                          <data android:pathPattern=".*\\.SF2"/>
+                          <data android:pathPattern=".*\\..*\\.SF2"/>
+                      </intent-filter>
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.SEND" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <data android:mimeType="*/*" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          FIN_ARCHIVO_4
+          cat > app/src/main/res/values/strings.xml <<'FIN_ARCHIVO_5'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">Ritmos STY</string>
+          </resources>
+          FIN_ARCHIVO_5
+          cat > app/src/main/java/com/ritmos/sty/MainActivity.java <<'FIN_ARCHIVO_6'
+          package com.ritmos.sty;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.database.Cursor;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.OpenableColumns;
+          import android.util.Base64;
+          import android.view.WindowManager;
+          import android.webkit.PermissionRequest;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Toast;
+
+          import org.json.JSONObject;
+
+          import java.io.ByteArrayInputStream;
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+
+          public class MainActivity extends Activity {
+              private static final int PEDIR_ARCHIVO = 1;
+              private static final int PEDIR_MICROFONO = 2;
+              static final int CARPETA_R = 3;
+              static final int CARPETA_S = 4;
+              static final int GUARDAR = 5;
+              static final int PEDIR_MIC2 = 6;
+              private static final int MAXIMO = 30 * 1024 * 1024;
+
+              private WebView web;
+              private ValueCallback<Uri[]> archivoPendiente;
+              private PermissionRequest permisoPendiente;
+              private Uri externo;
+              private boolean lista = false;
+              private Biblioteca biblioteca;
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  web = new WebView(this);
+                  setContentView(web);
+
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setAllowFileAccess(true);
+
+                  biblioteca = new Biblioteca(this, web);
+                  web.addJavascriptInterface(new MidiBridge(this, web), "AndroidMidi");
+                  web.addJavascriptInterface(biblioteca, "AndroidLib");
+
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public boolean onShowFileChooser(WebView w, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                          if (archivoPendiente != null) {
+                              archivoPendiente.onReceiveValue(null);
+                          }
+                          archivoPendiente = cb;
+                          Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                          i.addCategory(Intent.CATEGORY_OPENABLE);
+                          i.setType("*/*");
+                          try {
+                              startActivityForResult(Intent.createChooser(i, "Elegir archivo"), PEDIR_ARCHIVO);
+                          } catch (Exception e) {
+                              archivoPendiente = null;
+                              return false;
+                          }
+                          return true;
+                      }
+
+                      @Override
+                      public void onPermissionRequest(final PermissionRequest r) {
+                          runOnUiThread(new Runnable() {
+                              @Override
+                              public void run() {
+                                  boolean audio = false;
+                                  for (String x : r.getResources()) {
+                                      if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(x)) {
+                                          audio = true;
+                                      }
+                                  }
+                                  if (!audio) {
+                                      r.deny();
+                                      return;
+                                  }
+                                  if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                      r.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                                  } else {
+                                      permisoPendiente = r;
+                                      requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, PEDIR_MICROFONO);
+                                  }
+                              }
+                          });
+                      }
+                  });
+
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest rq) {
+                          Uri u = rq.getUrl();
+                          if (u == null || !"ritmos.local".equals(u.getHost())) {
+                              return null;
+                          }
+                          String p = u.getPath();
+                          try {
+                              if (p == null || "/".equals(p) || "/index.html".equals(p)) {
+                                  return new WebResourceResponse("text/html", "utf-8", getAssets().open("index.html"));
+                              }
+                              if (p.startsWith("/lib/")) {
+                                  WebResourceResponse r = biblioteca.abrir(p);
+                                  if (r != null) {
+                                      return r;
+                                  }
+                              }
+                          } catch (Exception e) {
+                              // se responde 404 abajo
+                          }
+                          return new WebResourceResponse("text/plain", "utf-8", 404, "No existe", new java.util.HashMap<String, String>(), new ByteArrayInputStream(new byte[0]));
+                      }
+
+                      @Override
+                      public void onPageFinished(WebView v, String url) {
+                          lista = true;
+                          entregar();
+                      }
+                  });
+
+                  web.loadUrl("https://ritmos.local/index.html");
+                  recibir(getIntent());
+              }
+
+              @Override
+              protected void onNewIntent(Intent i) {
+                  super.onNewIntent(i);
+                  setIntent(i);
+                  recibir(i);
+              }
+
+              @Override
+              protected void onActivityResult(int req, int res, Intent data) {
+                  super.onActivityResult(req, res, data);
+                  if (req == GUARDAR) {
+                      biblioteca.guardado(res == RESULT_OK ? data : null);
+                      return;
+                  }
+                  if (req == CARPETA_R || req == CARPETA_S) {
+                      if (res == RESULT_OK && data != null && data.getData() != null) {
+                          biblioteca.resultado(req == CARPETA_R ? "r" : "s", data);
+                      }
+                      return;
+                  }
+                  if (req == PEDIR_ARCHIVO && archivoPendiente != null) {
+                      archivoPendiente.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+                      archivoPendiente = null;
+                  }
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+                  super.onRequestPermissionsResult(code, perms, res);
+                  if (code == PEDIR_MIC2) {
+                      biblioteca.resultadoMic(res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED);
+                      return;
+                  }
+                  if (code == PEDIR_MICROFONO && permisoPendiente != null) {
+                      if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
+                          permisoPendiente.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                      } else {
+                          permisoPendiente.deny();
+                      }
+                      permisoPendiente = null;
+                  }
+              }
+
+              private void recibir(Intent i) {
+                  if (i == null) {
+                      return;
+                  }
+                  Uri u = null;
+                  if (Intent.ACTION_VIEW.equals(i.getAction())) {
+                      u = i.getData();
+                  } else if (Intent.ACTION_SEND.equals(i.getAction())) {
+                      u = (Uri) i.getParcelableExtra(Intent.EXTRA_STREAM);
+                  }
+                  if (u != null) {
+                      externo = u;
+                      entregar();
+                  }
+              }
+
+              private void avisar(final String m) {
+                  runOnUiThread(new Runnable() {
+                      @Override
+                      public void run() {
+                          Toast.makeText(MainActivity.this, m, Toast.LENGTH_LONG).show();
+                      }
+                  });
+              }
+
+              private void entregar() {
+                  if (!lista || externo == null) {
+                      return;
+                  }
+                  final Uri u = externo;
+                  externo = null;
+                  new Thread(new Runnable() {
+                      @Override
+                      public void run() {
+                          try {
+                              String nombre = null;
+                              long tam = -1;
+                              Cursor c = null;
+                              try {
+                                  c = getContentResolver().query(u, null, null, null, null);
+                                  if (c != null && c.moveToFirst()) {
+                                      int n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                                      int z = c.getColumnIndex(OpenableColumns.SIZE);
+                                      if (n >= 0) {
+                                          nombre = c.getString(n);
+                                      }
+                                      if (z >= 0 && !c.isNull(z)) {
+                                          tam = c.getLong(z);
+                                      }
+                                  }
+                              } catch (Exception e) {
+                                  // se usa el nombre de la ruta
+                              } finally {
+                                  if (c != null) {
+                                      c.close();
+                                  }
+                              }
+                              if (nombre == null) {
+                                  nombre = u.getLastPathSegment();
+                              }
+                              if (nombre == null) {
+                                  nombre = "archivo";
+                              }
+                              if (tam > MAXIMO) {
+                                  avisar("El archivo es muy grande. Elígelo con el botón de la página.");
+                                  return;
+                              }
+                              ByteArrayOutputStream out = new ByteArrayOutputStream();
+                              InputStream in = getContentResolver().openInputStream(u);
+                              if (in == null) {
+                                  avisar("No se pudo abrir el archivo.");
+                                  return;
+                              }
+                              try {
+                                  byte[] buf = new byte[65536];
+                                  int r;
+                                  while ((r = in.read(buf)) > 0) {
+                                      out.write(buf, 0, r);
+                                      if (out.size() > MAXIMO) {
+                                          avisar("El archivo es muy grande. Elígelo con el botón de la página.");
+                                          return;
+                                      }
+                                  }
+                              } finally {
+                                  in.close();
+                              }
+                              final String js = "window.abrirExterno&&window.abrirExterno(" + JSONObject.quote(nombre) + ",\""
+                                      + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP) + "\")";
+                              runOnUiThread(new Runnable() {
+                                  @Override
+                                  public void run() {
+                                      web.evaluateJavascript(js, null);
+                                  }
+                              });
+                          } catch (Exception e) {
+                              avisar("No se pudo abrir el archivo.");
+                          }
+                      }
+                  }).start();
+              }
+          }
+          FIN_ARCHIVO_6
+          cat > app/src/main/java/com/ritmos/sty/MidiBridge.java <<'FIN_ARCHIVO_7'
+          package com.ritmos.sty;
+
+          import android.content.Context;
+          import android.media.midi.MidiDevice;
+          import android.media.midi.MidiDeviceInfo;
+          import android.media.midi.MidiInputPort;
+          import android.media.midi.MidiManager;
+          import android.media.midi.MidiOutputPort;
+          import android.media.midi.MidiReceiver;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebView;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.util.ArrayList;
+          import java.util.Map;
+          import java.util.concurrent.ConcurrentHashMap;
+          import java.util.concurrent.ScheduledThreadPoolExecutor;
+          import java.util.concurrent.ThreadFactory;
+          import java.util.concurrent.TimeUnit;
+
+          /** Puente entre android.media.midi y la pagina (reemplaza a Web MIDI, que el WebView no trae). */
+          public class MidiBridge {
+              private final WebView web;
+              private final MidiManager mm;
+              private final Handler main = new Handler(Looper.getMainLooper());
+              private final Map<Integer, MidiDevice> dispositivos = new ConcurrentHashMap<Integer, MidiDevice>();
+              private final Map<String, MidiInputPort> puertosEnvio = new ConcurrentHashMap<String, MidiInputPort>();
+              private final Map<String, MidiOutputPort> puertosRecibo = new ConcurrentHashMap<String, MidiOutputPort>();
+              private final ScheduledThreadPoolExecutor ex = new ScheduledThreadPoolExecutor(1, new ThreadFactory() {
+                  @Override
+                  public Thread newThread(Runnable r) {
+                      Thread t = new Thread(r, "midi-envio");
+                      t.setDaemon(true);
+                      t.setPriority(Thread.MAX_PRIORITY);
+                      return t;
+                  }
+              });
+              private boolean registrado = false;
+
+              public MidiBridge(Context c, WebView w) {
+                  web = w;
+                  mm = (MidiManager) c.getSystemService(Context.MIDI_SERVICE);
+              }
+
+              private void js(final String codigo) {
+                  web.post(new Runnable() {
+                      @Override
+                      public void run() {
+                          web.evaluateJavascript(codigo, null);
+                      }
+                  });
+              }
+
+              private void jsRapido(final String codigo) {
+                  main.postAtFrontOfQueue(new Runnable() {
+                      @Override
+                      public void run() {
+                          web.evaluateJavascript(codigo, null);
+                      }
+                  });
+              }
+
+              private void avisarListo() {
+                  js("window.__midiListo&&window.__midiListo()");
+              }
+
+              private void avisarCambio() {
+                  js("window.__midiCambio&&window.__midiCambio()");
+              }
+
+              @JavascriptInterface
+              public String listar() {
+                  JSONArray a = new JSONArray();
+                  if (mm == null) {
+                      return a.toString();
+                  }
+                  try {
+                      for (MidiDeviceInfo i : mm.getDevices()) {
+                          JSONObject o = new JSONObject();
+                          Bundle p = i.getProperties();
+                          String n = p == null ? null : p.getString(MidiDeviceInfo.PROPERTY_NAME);
+                          o.put("dev", i.getId());
+                          o.put("nombre", n == null ? "MIDI" : n);
+                          o.put("entradas", i.getInputPortCount());
+                          o.put("salidas", i.getOutputPortCount());
+                          a.put(o);
+                      }
+                  } catch (Exception e) {
+                      // se devuelve lo que se pudo
+                  }
+                  return a.toString();
+              }
+
+              @JavascriptInterface
+              public void iniciar() {
+                  main.post(new Runnable() {
+                      @Override
+                      public void run() {
+                          if (mm == null) {
+                              avisarListo();
+                              return;
+                          }
+                          if (!registrado) {
+                              registrado = true;
+                              mm.registerDeviceCallback(new MidiManager.DeviceCallback() {
+                                  @Override
+                                  public void onDeviceAdded(MidiDeviceInfo info) {
+                                      abrir(info, new Runnable() {
+                                          @Override
+                                          public void run() {
+                                              avisarCambio();
+                                          }
+                                      });
+                                  }
+
+                                  @Override
+                                  public void onDeviceRemoved(MidiDeviceInfo info) {
+                                      cerrar(info.getId());
+                                      avisarCambio();
+                                  }
+                              }, main);
+                          }
+                          MidiDeviceInfo[] infos = mm.getDevices();
+                          if (infos.length == 0) {
+                              avisarListo();
+                              return;
+                          }
+                          final int[] pendientes = {infos.length};
+                          for (MidiDeviceInfo i : infos) {
+                              abrir(i, new Runnable() {
+                                  @Override
+                                  public void run() {
+                                      pendientes[0]--;
+                                      if (pendientes[0] == 0) {
+                                          avisarListo();
+                                      }
+                                  }
+                              });
+                          }
+                      }
+                  });
+              }
+
+              private void abrir(final MidiDeviceInfo info, final Runnable fin) {
+                  final int id = info.getId();
+                  if (dispositivos.containsKey(id)) {
+                      fin.run();
+                      return;
+                  }
+                  mm.openDevice(info, new MidiManager.OnDeviceOpenedListener() {
+                      @Override
+                      public void onDeviceOpened(MidiDevice dev) {
+                          if (dev != null) {
+                              dispositivos.put(id, dev);
+                              for (int q = 0; q < info.getOutputPortCount(); q++) {
+                                  MidiOutputPort op = dev.openOutputPort(q);
+                                  if (op != null) {
+                                      puertosRecibo.put(id + "-" + q, op);
+                                      op.connect(new Recibe(id + "-i" + q));
+                                  }
+                              }
+                              for (int p = 0; p < info.getInputPortCount(); p++) {
+                                  MidiInputPort ip = dev.openInputPort(p);
+                                  if (ip != null) {
+                                      puertosEnvio.put(id + "-" + p, ip);
+                                  }
+                              }
+                          }
+                          fin.run();
+                      }
+                  }, main);
+              }
+
+              private void cerrar(int id) {
+                  String prefijo = id + "-";
+                  for (String k : new ArrayList<String>(puertosRecibo.keySet())) {
+                      if (k.startsWith(prefijo)) {
+                          try {
+                              puertosRecibo.remove(k).close();
+                          } catch (Exception e) {
+                              // ya estaba cerrado
+                          }
+                      }
+                  }
+                  for (String k : new ArrayList<String>(puertosEnvio.keySet())) {
+                      if (k.startsWith(prefijo)) {
+                          try {
+                              puertosEnvio.remove(k).close();
+                          } catch (Exception e) {
+                              // ya estaba cerrado
+                          }
+                      }
+                  }
+                  MidiDevice d = dispositivos.remove(id);
+                  if (d != null) {
+                      try {
+                          d.close();
+                      } catch (Exception e) {
+                          // ya estaba cerrado
+                      }
+                  }
+              }
+
+              @JavascriptInterface
+              public void enviar(final int dev, final int puerto, String csv, int retrasoMs) {
+                  String[] partes = csv.split(",");
+                  final byte[] datos = new byte[partes.length];
+                  for (int i = 0; i < partes.length; i++) {
+                      datos[i] = (byte) Integer.parseInt(partes[i].trim());
+                  }
+                  Runnable r = new Runnable() {
+                      @Override
+                      public void run() {
+                          MidiInputPort ip = puertosEnvio.get(dev + "-" + puerto);
+                          if (ip != null) {
+                              try {
+                                  ip.send(datos, 0, datos.length);
+                              } catch (Exception e) {
+                                  // se pierde este mensaje
+                              }
+                          }
+                      }
+                  };
+                  if (retrasoMs <= 1) {
+                      ex.execute(r);
+                  } else {
+                      ex.schedule(r, retrasoMs, TimeUnit.MILLISECONDS);
+                  }
+              }
+
+              @JavascriptInterface
+              public void limpiar() {
+                  ex.getQueue().clear();
+              }
+
+              private class Recibe extends MidiReceiver {
+                  private final String id;
+
+                  Recibe(String id) {
+                      this.id = id;
+                  }
+
+                  @Override
+                  public void onSend(byte[] data, int offset, int count, long timestamp) {
+                      StringBuilder sb = new StringBuilder();
+                      for (int i = offset; i < offset + count; i++) {
+                          int v = data[i] & 0xFF;
+                          if (v >= 0xF8) {
+                              continue;
+                          }
+                          if (sb.length() > 0) {
+                              sb.append(',');
+                          }
+                          sb.append(v);
+                      }
+                      if (sb.length() == 0) {
+                          return;
+                      }
+                      jsRapido("window.__midiIn&&window.__midiIn('" + id + "',[" + sb + "])");
+                  }
+              }
+          }
+          FIN_ARCHIVO_7
+          cat > app/src/main/java/com/ritmos/sty/Biblioteca.java <<'FIN_ARCHIVO_8'
+          package com.ritmos.sty;
+
+          import android.app.Activity;
+          import android.content.ContentResolver;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.database.Cursor;
+          import android.Manifest;
+          import android.content.pm.PackageManager;
+          import android.net.Uri;
+          import android.provider.DocumentsContract;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebResourceResponse;
+          import android.webkit.WebView;
+
+          import org.json.JSONArray;
+
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.Comparator;
+          import java.util.HashMap;
+          import java.util.List;
+
+          public class Biblioteca {
+              private final Activity act;
+              private final WebView web;
+              private final SharedPreferences sp;
+              private final List<Uri> rit = new ArrayList<Uri>();
+              private final List<Uri> sam = new ArrayList<Uri>();
+
+              public Biblioteca(Activity a, WebView w) {
+                  act = a;
+                  web = w;
+                  sp = a.getSharedPreferences("biblioteca", Activity.MODE_PRIVATE);
+              }
+
+              @JavascriptInterface
+              public void elegirCarpeta(final String tipo) {
+                  act.runOnUiThread(new Runnable() {
+                      @Override
+                      public void run() {
+                          Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                          i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                  | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                                  | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                          try {
+                              act.startActivityForResult(i, "r".equals(tipo) ? MainActivity.CARPETA_R : MainActivity.CARPETA_S);
+                          } catch (Exception e) {
+                              avisar(tipo, new ArrayList<String>(), false);
+                          }
+                      }
+                  });
+              }
+
+              void resultado(String tipo, Intent data) {
+                  Uri u = data.getData();
+                  try {
+                      act.getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  } catch (Exception e) {
+                      // la carpeta funciona esta vez aunque no se pueda recordar
+                  }
+                  sp.edit().putString("t_" + tipo, u.toString()).apply();
+                  escanear(tipo, u, false);
+              }
+
+              private byte[] pendiente;
+
+              @JavascriptInterface
+              public void guardarComo(final String nombre, final String mime, String b64) {
+                  try {
+                      pendiente = Base64.decode(b64, Base64.DEFAULT);
+                  } catch (Exception e) {
+                      js("window.__guardado&&window.__guardado(false)");
+                      return;
+                  }
+                  act.runOnUiThread(new Runnable() {
+                      @Override
+                      public void run() {
+                          Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                          i.addCategory(Intent.CATEGORY_OPENABLE);
+                          i.setType(mime);
+                          i.putExtra(Intent.EXTRA_TITLE, nombre);
+                          try {
+                              act.startActivityForResult(i, MainActivity.GUARDAR);
+                          } catch (Exception e) {
+                              js("window.__guardado&&window.__guardado(false)");
+                          }
+                      }
+                  });
+              }
+
+              void guardado(final Intent data) {
+                  final byte[] d = pendiente;
+                  pendiente = null;
+                  if (data == null || data.getData() == null || d == null) {
+                      js("window.__guardado&&window.__guardado(false)");
+                      return;
+                  }
+                  new Thread(new Runnable() {
+                      @Override
+                      public void run() {
+                          boolean ok = false;
+                          try {
+                              OutputStream o = act.getContentResolver().openOutputStream(data.getData());
+                              if (o != null) {
+                                  try {
+                                      o.write(d);
+                                      ok = true;
+                                  } finally {
+                                      o.close();
+                                  }
+                              }
+                          } catch (Exception e) {
+                              ok = false;
+                          }
+                          js("window.__guardado&&window.__guardado(" + ok + ")");
+                      }
+                  }).start();
+              }
+
+              @JavascriptInterface
+              public void pedirMicrofono() {
+                  act.runOnUiThread(new Runnable() {
+                      @Override
+                      public void run() {
+                          if (act.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                              js("window.__micPermiso&&window.__micPermiso(true)");
+                          } else {
+                              act.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MainActivity.PEDIR_MIC2);
+                          }
+                      }
+                  });
+              }
+
+              void resultadoMic(boolean ok) {
+                  js("window.__micPermiso&&window.__micPermiso(" + ok + ")");
+              }
+
+              private void js(final String codigo) {
+                  act.runOnUiThread(new Runnable() {
+                      @Override
+                      public void run() {
+                          web.evaluateJavascript(codigo, null);
+                      }
+                  });
+              }
+
+              @JavascriptInterface
+              public void cargarGuardada(String tipo) {
+                  String s = sp.getString("t_" + tipo, null);
+                  if (s != null) {
+                      escanear(tipo, Uri.parse(s), true);
+                  }
+              }
+
+              private void escanear(final String tipo, final Uri arbol, final boolean auto) {
+                  new Thread(new Runnable() {
+                      @Override
+                      public void run() {
+                          final List<String[]> hallados = new ArrayList<String[]>();
+                          try {
+                              String raiz = DocumentsContract.getTreeDocumentId(arbol);
+                              recorrer(arbol, raiz, "r".equals(tipo) ? ".sty" : ".sf2", hallados, 0);
+                          } catch (Exception e) {
+                              // se avisa con la lista vacía
+                          }
+                          Collections.sort(hallados, new Comparator<String[]>() {
+                              @Override
+                              public int compare(String[] a, String[] b) {
+                                  return a[0].compareToIgnoreCase(b[0]);
+                              }
+                          });
+                          List<Uri> uris = "r".equals(tipo) ? rit : sam;
+                          List<String> nombres = new ArrayList<String>();
+                          synchronized (uris) {
+                              uris.clear();
+                              for (String[] h : hallados) {
+                                  nombres.add(h[0]);
+                                  uris.add(DocumentsContract.buildDocumentUriUsingTree(arbol, h[1]));
+                              }
+                          }
+                          avisar(tipo, nombres, auto);
+                      }
+                  }).start();
+              }
+
+              private void recorrer(Uri arbol, String docId, String ext, List<String[]> sal, int nivel) {
+                  if (nivel > 4) {
+                      return;
+                  }
+                  Uri hijos = DocumentsContract.buildChildDocumentsUriUsingTree(arbol, docId);
+                  Cursor c = null;
+                  try {
+                      c = act.getContentResolver().query(hijos, new String[]{
+                              DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                              DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                              DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null);
+                      if (c == null) {
+                          return;
+                      }
+                      List<String> carpetas = new ArrayList<String>();
+                      while (c.moveToNext()) {
+                          String id = c.getString(0);
+                          String nombre = c.getString(1);
+                          String mime = c.getString(2);
+                          if (nombre == null) {
+                              continue;
+                          }
+                          if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                              carpetas.add(id);
+                          } else if (nombre.toLowerCase().endsWith(ext)) {
+                              sal.add(new String[]{nombre, id});
+                          }
+                      }
+                      c.close();
+                      c = null;
+                      for (String d : carpetas) {
+                          recorrer(arbol, d, ext, sal, nivel + 1);
+                      }
+                  } catch (Exception e) {
+                      // se omite esta carpeta
+                  } finally {
+                      if (c != null) {
+                          c.close();
+                      }
+                  }
+              }
+
+              private void avisar(final String tipo, List<String> nombres, final boolean auto) {
+                  final String js = "window.__carpeta&&window.__carpeta('" + tipo + "'," + new JSONArray(nombres).toString() + "," + auto + ")";
+                  act.runOnUiThread(new Runnable() {
+                      @Override
+                      public void run() {
+                          web.evaluateJavascript(js, null);
+                      }
+                  });
+              }
+
+              WebResourceResponse abrir(String ruta) {
+                  try {
+                      String[] p = ruta.split("/");
+                      if (p.length != 4) {
+                          return null;
+                      }
+                      List<Uri> uris = "r".equals(p[2]) ? rit : sam;
+                      Uri u;
+                      synchronized (uris) {
+                          int i = Integer.parseInt(p[3]);
+                          if (i < 0 || i >= uris.size()) {
+                              return null;
+                          }
+                          u = uris.get(i);
+                      }
+                      ContentResolver cr = act.getContentResolver();
+                      InputStream in = cr.openInputStream(u);
+                      if (in == null) {
+                          return null;
+                      }
+                      HashMap<String, String> h = new HashMap<String, String>();
+                      h.put("Access-Control-Allow-Origin", "*");
+                      h.put("Cache-Control", "no-store");
+                      return new WebResourceResponse("application/octet-stream", null, 200, "OK", h, in);
+                  } catch (Exception e) {
+                      return null;
+                  }
+              }
+          }
+          FIN_ARCHIVO_8
+          cat > app/src/main/assets/index.html <<'FIN_ARCHIVO_9'
+          <!DOCTYPE html>
+          <html lang="es">
+          <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <link rel="manifest" href="manifest.webmanifest">
+          <meta name="theme-color" content="#1e3a8a">
+          <link rel="icon" href="icon-192.png">
+          <title>Ritmos STY, teclado MIDI, samplers, metrónomo y afinador</title>
+          <style>
+          :root{color-scheme:light dark}
+          body{font:18px/1.5 system-ui,sans-serif;max-width:34rem;margin:0 auto;padding:1rem}
+          label{display:block;margin-top:1rem;font-weight:600}
+          input,select,button{font:inherit;width:100%;box-sizing:border-box;min-height:3rem}
+          button{margin-top:1rem}
+          @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+          </style>
+          </head>
+          <body>
+          <main>
+          <h1>Ritmos STY, teclado, samplers, metrónomo y afinador</h1>
+
+          <h2>Ritmos</h2>
+          <p>Carga un ritmo .sty, elige una sección y pulsa Reproducir. Para tocar en vivo usa la sección En vivo.</p>
+          <label for="f">Archivo de ritmo (.sty)</label>
+          <input type="file" id="f">
+          <div id="bibR" hidden>
+          <button id="carR">Elegir carpeta de ritmos</button>
+          <p id="carRest" role="status"></p>
+          <label for="selR">Ritmo de la carpeta</label>
+          <select id="selR" disabled></select>
+          </div>
+          <p id="estado" role="status">No hay ritmo cargado.</p>
+          <label for="s">Sección para empezar</label>
+          <select id="s" disabled></select>
+          <label for="t">Tempo (pulsos por minuto)</label>
+          <input type="number" id="t" min="30" max="280" value="120">
+          <button id="play" disabled>Reproducir</button>
+          <button id="stop" disabled>Detener</button>
+          <label for="rsal">Dónde suena el ritmo</label>
+          <select id="rsal"><option value="simple">En el teléfono, sonido sencillo</option><option value="sf2" disabled>En el teléfono, con el SoundFont cargado</option><option value="midi" disabled>En el teclado, por el cable MIDI</option></select>
+
+          <h2>Teclado por cable (MIDI)</h2>
+          <p>Conecta el teclado al teléfono con el cable USB y enciéndelo. Sirve para tocar el ritmo con las voces del teclado, para tocar samplers .sf2 con sus teclas y para controlar la app con botones del teclado.</p>
+          <button id="mconn">Buscar teclado conectado</button>
+          <label for="mout">Salida hacia el teclado (para el ritmo)</label>
+          <select id="mout" disabled><option>Sin buscar</option></select>
+          <label for="min">Entrada desde el teclado (para los samplers)</label>
+          <select id="min" disabled><option>Sin buscar</option></select>
+          <label for="mcan">Canal que se escucha</label>
+          <select id="mcan"><option value="0">Canal 1</option><option value="all">Todos los canales</option></select>
+          <button id="mtest" disabled>Probar una nota en el teclado</button>
+          <p id="mdest" role="status"></p>
+
+          <h2>Samplers (.sf2)</h2>
+          <p>Carga un SoundFont. Al tocar las teclas del teclado conectado, suena en el teléfono con ese instrumento. En tu Yamaha apaga el Local Control para no oír a la vez sus propias voces.</p>
+          <label for="sff">Archivo SoundFont (.sf2)</label>
+          <input type="file" id="sff">
+          <div id="bibS" hidden>
+          <button id="carS">Elegir carpeta de samplers</button>
+          <p id="carSest" role="status"></p>
+          <label for="selS">Sampler de la carpeta</label>
+          <select id="selS" disabled></select>
+          </div>
+          <p id="sfest" role="status">No hay SoundFont cargado.</p>
+          <label for="sfi">Instrumento dentro del archivo</label>
+          <select id="sfi" disabled></select>
+          <label for="sfv">Volumen del sampler</label>
+          <input type="range" id="sfv" min="5" max="100" value="70">
+          <button id="sft" disabled>Probar una nota en el teléfono</button>
+
+          <h2>Mi propio sampler</h2>
+          <p>Graba un sonido con el micrófono del teléfono y tócalo con las teclas del teclado. La app detecta la nota del sonido y lo reparte por todo el teclado. Puedes juntar varias tomas en un mismo sampler, por ejemplo una toma por cada tecla de percusión.</p>
+          <button id="grabBtn">Grabar sonido con el micrófono</button>
+          <p id="grabEst" role="status"></p>
+          <label for="tomaRoot">Nota de la toma, la app la detecta sola</label>
+          <select id="tomaRoot" disabled></select>
+          <label for="tomaModo">Cómo suena en el teclado</label>
+          <select id="tomaModo"><option value="tono">Repartida por todo el teclado, cambia de tono</option><option value="unica">Solo en esa tecla, para percusión</option></select>
+          <label><input type="checkbox" id="tomaLoop" style="width:auto;min-height:0"> Repetir mientras mantengo la tecla</label>
+          <button id="tomaEsc" disabled>Escuchar la toma</button>
+          <button id="tomaGuardar" disabled>Guardar la toma en el sampler</button>
+          <button id="tomaWav" disabled>Guardar la toma como audio .wav</button>
+          <label for="misNom">Nombre para un sampler nuevo</label>
+          <input type="text" id="misNom">
+          <button id="misNuevo">Crear sampler nuevo</button>
+          <label for="misSel">Mis samplers, al elegir uno se usa en el teclado</label>
+          <select id="misSel" disabled></select>
+          <button id="misQuitar" disabled>Quitar la última toma del sampler</button>
+          <button id="misBorrar" disabled>Borrar el sampler</button>
+          <p id="misEst" role="status"></p>
+
+          <h2>Grabar lo que toco</h2>
+          <p>Graba tus notas, pedales y, si quieres, el ritmo con sus cambios. Se guarda en la app y puedes reproducirla o guardarla como archivo MIDI. Se graba la música, no el audio. Para escucharla se usa el teclado conectado o el sampler cargado.</p>
+          <button id="recBtn">Empezar a grabar</button>
+          <label><input type="checkbox" id="recRitmo" checked style="width:auto;min-height:0"> Incluir el ritmo y el acompañamiento</label>
+          <p id="recEst" role="status"></p>
+          <label for="recSel">Mis grabaciones</label>
+          <select id="recSel" disabled></select>
+          <button id="recPlay" disabled>Reproducir la grabación</button>
+          <button id="recExp" disabled>Guardar como archivo MIDI</button>
+          <button id="recDel" disabled>Borrar la grabación</button>
+
+          <h2>Acompañamiento automático</h2>
+          <p>El teléfono hace de procesador y el teclado de controlador: al tocar un acorde, el ritmo lo sigue. Solo se reconocen los acordes de las teclas de la zona elegida. Si el ritmo está sonando, esas teclas no suenan como sampler, salvo que lo actives.</p>
+          <label for="acmp">Reconocer acordes</label>
+          <select id="acmp"><option value="zona">Solo en la zona de acordes</option><option value="todo">En todo el teclado</option><option value="off">Desactivado, el ritmo suena en Do</option></select>
+          <button id="zonaBtn">Elegir la zona de acordes</button>
+          <p id="zonaest" role="status"></p>
+          <label><input type="checkbox" id="acSonar" style="width:auto;min-height:0"> Las teclas de acordes también suenan con el sampler</label>
+          <p id="acorde">Todavía no se toca ningún acorde.</p>
+
+          <h2>En vivo</h2>
+          <p>Estos botones hacen lo mismo que los botones asignados del teclado. Las variaciones, el relleno y el final entran en el siguiente compás.</p>
+          <p id="vivo" role="status">Nada sonando.</p>
+          <div id="panel"></div>
+
+          <h2>Asignar botones del teclado</h2>
+          <p>Pulsa una acción y después la tecla, pedal o botón del teclado que quieras usar. Una tecla asignada deja de sonar como nota. Las asignaciones se guardan.</p>
+          <div id="asig"></div>
+          <button id="asigBorrar">Borrar todas las asignaciones</button>
+          <p id="asigest" role="status"></p>
+
+          <h2>Metrónomo</h2>
+          <label for="mb">Tempo (pulsos por minuto)</label>
+          <input type="number" id="mb" min="30" max="280" value="100">
+          <button id="mm">Bajar 5</button>
+          <button id="mp">Subir 5</button>
+          <label for="mc">Compás</label>
+          <select id="mc"><option value="0">Sin acento</option><option value="2">2 tiempos</option><option value="3">3 tiempos</option><option value="4" selected>4 tiempos</option><option value="6">6 tiempos</option></select>
+          <label for="msn">Sonido</label>
+          <select id="msn"><option value="suave">Suave</option><option value="madera">Madera</option></select>
+          <label for="mv">Volumen del metrónomo</label>
+          <input type="range" id="mv" min="5" max="100" value="35">
+          <button id="mgo">Iniciar metrónomo</button>
+          <p id="mest" role="status"></p>
+
+          <h2>Afinador</h2>
+          <p>Puedes tocar una nota de referencia para afinar de oído. El afinador con micrófono escucha tu instrumento y dice la nota y si está alto o bajo.</p>
+          <label for="an">Nota de referencia</label>
+          <select id="an"></select>
+          <label for="aa">La 4 (Hz)</label>
+          <input type="number" id="aa" min="400" max="480" value="440">
+          <label for="av">Volumen de la nota</label>
+          <input type="range" id="av" min="5" max="100" value="30">
+          <label><input type="checkbox" id="achime" style="width:auto;min-height:0" checked> Sonido y vibración cuando el instrumento esté afinado</label>
+          <button id="ago">Tocar nota</button>
+          <button id="amic">Activar afinador con micrófono</button>
+          <p id="aest" role="status"></p>
+          <p id="alee" aria-live="polite"></p>
+          </main>
+          <script>
+          /* Puente MIDI para la app de Android (WebView). En un navegador normal no hace nada. */
+          (function(){
+            if(typeof window==="undefined"||!window.AndroidMidi||navigator.requestMIDIAccess)return;
+            const B=window.AndroidMidi,salidas=new Map(),entradas=new Map();
+            const acc={inputs:entradas,outputs:salidas,onstatechange:null,sysexEnabled:false};
+            function refrescar(){
+              let l=[];try{l=JSON.parse(B.listar())}catch(e){}
+              const ns=new Set(),ne=new Set();
+              l.forEach(d=>{
+                for(let p=0;p<d.entradas;p++){
+                  const id=d.dev+"-o"+p;ns.add(id);
+                  if(!salidas.has(id))salidas.set(id,{id:id,name:d.nombre,type:"output",state:"connected",connection:"open",
+                    send:function(data,ts){const r=ts?Math.max(0,Math.round(ts-performance.now())):0;B.enviar(d.dev,p,Array.prototype.join.call(data,","),r)},
+                    clear:function(){B.limpiar()}});
+                }
+                for(let q=0;q<d.salidas;q++){
+                  const id=d.dev+"-i"+q;ne.add(id);
+                  if(!entradas.has(id))entradas.set(id,{id:id,name:d.nombre,type:"input",state:"connected",connection:"open",onmidimessage:null});
+                }
+              });
+              Array.from(salidas.keys()).forEach(k=>{if(!ns.has(k))salidas.delete(k)});
+              Array.from(entradas.keys()).forEach(k=>{if(!ne.has(k))entradas.delete(k)});
+            }
+            window.__midiIn=function(id,bytes){
+              const e=entradas.get(id);if(!e||!e.onmidimessage)return;
+              let i=0;
+              while(i<bytes.length){
+                const s=bytes[i];
+                if(s<128){i++;continue}
+                let n;
+                if(s===240){const j=bytes.indexOf(247,i);n=j<0?bytes.length-i:j-i+1}
+                else if(s===241||s===243)n=2;
+                else if(s===242)n=3;
+                else if(s>=244)n=1;
+                else n=((s&240)===192||(s&240)===208)?2:3;
+                e.onmidimessage({data:Uint8Array.from(bytes.slice(i,i+n)),target:e,timeStamp:performance.now()});
+                i+=n;
+              }
+            };
+            window.__midiCambio=function(){refrescar();if(acc.onstatechange)acc.onstatechange({port:null})};
+            Object.defineProperty(navigator,"requestMIDIAccess",{configurable:true,value:function(){
+              return new Promise(function(res){
+                let hecho=false;
+                const fin=function(){if(hecho)return;hecho=true;refrescar();res(acc)};
+                window.__midiListo=fin;setTimeout(fin,2500);
+                try{B.iniciar()}catch(e){fin()}
+              });
+            }});
+          })();
+          </script>
+          <script>
+          function leer(b){
+            const txt=(i,n)=>String.fromCharCode(...b.subarray(i,i+n));
+            const u32=i=>((b[i]<<24)|(b[i+1]<<16)|(b[i+2]<<8)|b[i+3])>>>0;
+            if(txt(0,4)!=="MThd") throw new Error("no es un estilo Yamaha válido");
+            const ppq=(b[12]<<8)|b[13];
+            let p=8+u32(4);
+            if(txt(p,4)!=="MTrk") throw new Error("no se encontró la pista");
+            const fin=Math.min(b.length,p+8+u32(p+4));p+=8;
+            const vlq=()=>{let v=0,c;do{c=b[p++];v=v*128+(c&127)}while(c&128&&p<fin);return v};
+            let tick=0,st=0,tempo=120,formato="desconocido",num=4,den=4;
+            const marcas=[],notas=[],progs=[],abiertas={};
+            while(p<fin){
+              tick+=vlq();
+              let s=b[p];
+              if(s&128)p++;else s=st;
+              if(s===255){
+                const tipo=b[p++],n=vlq();
+                if(tipo===6){const m=txt(p,n).trim();if(/^SFF/.test(m))formato=m;else if(m!=="SInt")marcas.push({n:m,t:tick})}
+                if(tipo===88&&n>=2){num=b[p]||4;den=1<<b[p+1]}
+                if(tipo===81)tempo=Math.round(60000000/((b[p]<<16)|(b[p+1]<<8)|b[p+2]));
+                p+=n;
+              }else if(s===240||s===247){const n=vlq();p+=n}
+              else{
+                if(s<128) throw new Error("datos dañados");
+                st=s;const e=s>>4,c=s&15,a=b[p++],d=(e===12||e===13)?0:b[p++];
+                const k=c+"-"+a;
+                if(e===12)progs.push({c,p:a,t:tick});
+                if(e===9&&d>0)(abiertas[k]=abiertas[k]||[]).push({c,k:a,v:d,t:tick});
+                else if(e===8||e===9){const o=abiertas[k]&&abiertas[k].shift();if(o){o.d=tick-o.t;notas.push(o)}}
+              }
+            }
+            const secciones=marcas.map((m,i)=>({n:m.n,ini:m.t,fin:i+1<marcas.length?marcas[i+1].t:tick})).filter(x=>x.fin>x.ini);
+            if(!secciones.length) throw new Error("no tiene secciones de ritmo");
+            const altos=notas.some(n=>n.c>=8);
+            return {ppq,tempo,formato,num,den,secciones,progs,notas:altos?notas.filter(n=>n.c>=8):notas};
+          }
+
+          const NOMBRES=["Do","Do sostenido","Re","Re sostenido","Mi","Fa","Fa sostenido","Sol","Sol sostenido","La","La sostenido","Si"];
+          function tono(buf,sr){
+            let c0=0;for(let i=0;i<buf.length;i++)c0+=buf[i]*buf[i];
+            if(Math.sqrt(c0/buf.length)<0.01)return -1;
+            const mn=Math.floor(sr/1200),mx=Math.floor(sr/60),c=new Float32Array(mx+2);
+            for(let l=mn-1;l<=mx+1;l++){let s=0;for(let i=0;i<buf.length-l;i++)s+=buf[i]*buf[i+l];c[l]=s}
+            for(let l=mn;l<=mx;l++){
+              if(c[l]>c[l-1]&&c[l]>=c[l+1]&&c[l]>0.6*c0){
+                const a=c[l-1],b=c[l],d=c[l+1],den=a-2*b+d;
+                const p=den?l+0.5*(a-d)/den:l;
+                return sr/p;
+              }
+            }
+            return -1;
+          }
+          function nota(f,la){
+            const m=69+12*Math.log2(f/la),r=Math.round(m);
+            return {nombre:NOMBRES[((r%12)+12)%12],oct:Math.floor(r/12)-1,cents:Math.round((m-r)*100),midi:r};
+          }
+
+          /* ---- SoundFont 2 ---- */
+          function parseSf2(ab){
+            const dv=new DataView(ab),u8=new Uint8Array(ab);
+            const tag=o=>String.fromCharCode(u8[o],u8[o+1],u8[o+2],u8[o+3]);
+            const str=(o,n)=>{let s="";for(let i=0;i<n&&u8[o+i];i++)s+=String.fromCharCode(u8[o+i]);return s};
+            if(ab.byteLength<12||tag(0)!=="RIFF"||tag(8)!=="sfbk")throw new Error("no es un archivo SoundFont .sf2");
+            let smplOff=0,smplLen=0,major=2;const P={};
+            const fin=Math.min(ab.byteLength,8+dv.getUint32(4,true));
+            let o=12;
+            while(o+8<=fin){
+              const id=tag(o),len=dv.getUint32(o+4,true);
+              if(id==="LIST"){
+                const tipo=tag(o+8),e=Math.min(fin,o+8+len);let q=o+12;
+                while(q+8<=e){
+                  const cid=tag(q),cl=dv.getUint32(q+4,true);
+                  if(tipo==="INFO"&&cid==="ifil")major=dv.getUint16(q+8,true);
+                  if(tipo==="sdta"&&cid==="smpl"){smplOff=q+8;smplLen=cl}
+                  if(tipo==="pdta")P[cid]=[q+8,cl];
+                  q+=8+cl+(cl&1);
+                }
+              }
+              o+=8+len+(len&1);
+            }
+            if(major>=3)throw new Error("los SoundFont .sf3 comprimidos no están soportados; usa un .sf2");
+            if(!P.phdr||!P.shdr||!P.pbag||!P.pgen||!P.inst||!P.ibag||!P.igen||!smplLen)throw new Error("SoundFont incompleto o dañado");
+            const rec=(k,sz)=>{const r=P[k],n=Math.floor(r[1]/sz),a=new Array(n);for(let i=0;i<n;i++)a[i]=r[0]+i*sz;return a};
+            const phdr=rec("phdr",38).map(p=>({name:str(p,20),preset:dv.getUint16(p+20,true),bank:dv.getUint16(p+22,true),bag:dv.getUint16(p+24,true)}));
+            const bagf=k=>rec(k,4).map(p=>({gen:dv.getUint16(p,true)}));
+            const genf=k=>rec(k,4).map(p=>({op:dv.getUint16(p,true),lo:u8[p+2],hi:u8[p+3],s:dv.getInt16(p+2,true),u:dv.getUint16(p+2,true)}));
+            const pbag=bagf("pbag"),pgen=genf("pgen"),ibag=bagf("ibag"),igen=genf("igen");
+            const instR=rec("inst",22).map(p=>({name:str(p,20),bag:dv.getUint16(p+20,true)}));
+            const shdr=rec("shdr",46).map(p=>({name:str(p,20),start:dv.getUint32(p+20,true),end:dv.getUint32(p+24,true),sl:dv.getUint32(p+28,true),el:dv.getUint32(p+32,true),rate:dv.getUint32(p+36,true),pitch:u8[p+40],corr:dv.getInt8(p+41)}));
+            function zonas(bags,gens,from,to,term){
+              let glob=null;const zs=[];
+              for(let b=from;b<to&&b+1<bags.length;b++){
+                const g={};let kr=null,vr=null,tgt=null;
+                for(let i=bags[b].gen;i<bags[b+1].gen&&i<gens.length;i++){
+                  const x=gens[i];
+                  if(x.op===43)kr=[x.lo,x.hi];else if(x.op===44)vr=[x.lo,x.hi];
+                  else if(x.op===term)tgt=x.u;else g[x.op]=x.s;
+                }
+                if(tgt===null){if(b===from)glob={g,kr,vr};continue}
+                zs.push({g:Object.assign({},glob?glob.g:{},g),kr:kr||(glob&&glob.kr),vr:vr||(glob&&glob.vr),tgt});
+              }
+              return zs;
+            }
+            const inst=instR.slice(0,-1).map((n,i)=>({name:n.name,zones:zonas(ibag,igen,n.bag,instR[i+1].bag,53)}));
+            const presets=phdr.slice(0,-1).map((p,i)=>({name:p.name,preset:p.preset,bank:p.bank,zones:zonas(pbag,pgen,p.bag,phdr[i+1].bag,41)})).filter(p=>p.zones.length);
+            const sf={dv,smplOff,smplLen,shdr,inst,presets};
+            sf.find=(bank,prog)=>presets.find(p=>p.bank===bank&&p.preset===prog)||(bank===128?presets.find(p=>p.bank===128):presets.find(p=>p.bank===0&&p.preset===prog))||presets.find(p=>p.bank===0)||presets[0];
+            return sf;
+          }
+          function resolver(sf,pr,key,vel){
+            const out=[];
+            for(const z of pr.zones){
+              if(z.kr&&(key<z.kr[0]||key>z.kr[1]))continue;
+              if(z.vr&&(vel<z.vr[0]||vel>z.vr[1]))continue;
+              const ins=sf.inst[z.tgt];if(!ins)continue;
+              for(const iz of ins.zones){
+                if(iz.kr&&(key<iz.kr[0]||key>iz.kr[1]))continue;
+                if(iz.vr&&(vel<iz.vr[0]||vel>iz.vr[1]))continue;
+                const sh=sf.shdr[iz.tgt];if(!sh)continue;
+                out.push({id:iz.tgt,sh,g:iz.g,pg:z.g});
+              }
+            }
+            return out;
+          }
+          class Sf2Synth{
+            constructor(ctx,sf){
+              this.ctx=ctx;this.sf=sf;if(!sf._buf)sf._buf=new Map();this.cache=sf._buf;this.voces=[];
+              this.master=ctx.createGain();this.master.gain.value=.7;
+              this.comp=ctx.createWaveShaper();
+              const curva=new Float32Array(1024);
+              for(let i=0;i<1024;i++){const x=i/511.5-1;curva[i]=Math.tanh(x*1.2)/Math.tanh(1.2)}
+              this.comp.curve=curva;
+              this.master.connect(this.comp);this.comp.connect(ctx.destination);
+              this.ch=[];for(let i=0;i<16;i++)this.ch.push({bank:i===9?128:0,prog:0,sus:false});
+            }
+            setProgram(c,bank,prog){this.ch[c].bank=bank;this.ch[c].prog=prog}
+            buffer(id){
+              if(this.cache.has(id))return this.cache.get(id);
+              const sh=this.sf.shdr[id],len=sh.end-sh.start;let b=null;
+              if(len>1&&sh.start*2+len*2<=this.sf.smplLen){
+                const tr=sh.rate||44100,br=Math.max(8000,Math.min(96000,tr));
+                b=this.ctx.createBuffer(1,len,br);const d=b.getChannelData(0),base=this.sf.smplOff+sh.start*2;
+                for(let i=0;i<len;i++)d[i]=this.sf.dv.getInt16(base+i*2,true)/32768;
+                b.factor=tr/br;
+              }
+              this.cache.set(id,b);return b;
+            }
+            noteOn(c,key,vel,t){
+              const ctx=this.ctx,st=this.ch[c],when=Math.max(t||0,ctx.currentTime);
+              const pr=this.sf.find(st.bank,st.prog);if(!pr)return;
+              const tc=v=>Math.pow(2,v/1200);
+              for(const z of resolver(this.sf,pr,key,vel)){
+                const buf=this.buffer(z.id);if(!buf)continue;
+                const g=z.g,pg=z.pg,sh=z.sh;
+                const root=(g[58]!==undefined&&g[58]>=0)?g[58]:(sh.pitch===255?60:sh.pitch);
+                const cents=(key-root)*(g[56]!==undefined?g[56]:100)+(g[51]||0)*100+(g[52]||0)+sh.corr+(pg[51]||0)*100+(pg[52]||0);
+                const src=ctx.createBufferSource();src.buffer=buf;
+                src.playbackRate.value=Math.pow(2,cents/1200)*buf.factor;
+                const modo=(g[54]||0)&3;
+                if(modo===1||modo===3){
+                  const ls=(sh.sl-sh.start+(g[2]||0)+(g[45]||0)*32768)/buf.sampleRate;
+                  const le=(sh.el-sh.start+(g[3]||0)+(g[50]||0)*32768)/buf.sampleRate;
+                  if(le>ls){src.loop=true;src.loopStart=ls;src.loopEnd=le}
+                }
+                const off=Math.max(0,((g[0]||0)+(g[4]||0)*32768)/buf.sampleRate);
+                const att=Math.max(.003,tc(g[34]!==undefined?g[34]:-12000)),hold=tc(g[35]!==undefined?g[35]:-12000);
+                const dec=Math.max(.01,tc(g[36]!==undefined?g[36]:-12000));
+                const sus=Math.pow(10,-Math.max(0,Math.min(1440,g[37]||0))/200);
+                const rel=Math.max(.06,Math.min(6,tc(g[38]!==undefined?g[38]:-12000)));
+                const atten=Math.max(0,(g[48]||0)+(pg[48]||0));
+                const amp=Math.pow(10,-atten/200)*Math.pow(vel/127,1.6)*.8;
+                const env=ctx.createGain();
+                env.gain.setValueAtTime(0,when);env.gain.linearRampToValueAtTime(amp,when+att);
+                env.gain.setTargetAtTime(amp*sus,when+att+Math.min(hold,5),dec/3);
+                src.connect(env);let last=env;
+                const pan=Math.max(-1,Math.min(1,((g[17]||0)+(pg[17]||0))/500));
+                if(pan!==0&&ctx.createStereoPanner){
+                  const p=ctx.createStereoPanner();p.pan.value=pan;
+                  env.connect(p);last=p;
+                }
+                last.connect(this.master);
+                const v={c,key,src,env,last,rel,released:false,pend:false};
+                src.onended=()=>{try{last.disconnect();env.disconnect()}catch(e){}const i=this.voces.indexOf(v);if(i>=0)this.voces.splice(i,1)};
+                src.start(when,off);
+                this.voces.push(v);
+                if(this.voces.length>96){const o=this.voces.find(x=>!x.released);if(o)this.soltar(o,ctx.currentTime,.05)}
+              }
+            }
+            soltar(v,t,rel){
+              if(v.released)return;v.released=true;
+              const r=rel||v.rel,g=v.env.gain;
+              try{g.cancelAndHoldAtTime?g.cancelAndHoldAtTime(t):g.cancelScheduledValues(t)}catch(e){}
+              g.setTargetAtTime(0,t,r/4);
+              try{v.src.stop(t+r+.1)}catch(e){}
+            }
+            noteOff(c,key,t){
+              if(this.ch[c].bank===128)return;
+              const when=Math.max(t||0,this.ctx.currentTime);
+              for(const v of this.voces)if(v.c===c&&v.key===key&&!v.released){
+                if(this.ch[c].sus&&!t)v.pend=true;else this.soltar(v,when);
+              }
+            }
+            setSustain(c,on){
+              this.ch[c].sus=on;
+              if(!on)for(const v of this.voces)if(v.c===c&&v.pend){v.pend=false;this.soltar(v,this.ctx.currentTime)}
+            }
+            allOff(cmin){
+              const t=this.ctx.currentTime;
+              for(const v of this.voces)if(v.c>=(cmin||0))this.soltar(v,t,.08);
+            }
+          }
+          if(typeof document!=="undefined"){
+          const $=id=>document.getElementById(id);
+          let estilo=null,ctx=null,salida=null,ruido=null;
+          const decir=m=>$("estado").textContent=m;
+          const vivo=m=>$("vivo").textContent=m;
+          const hayLib=!!window.AndroidLib;
+          if(hayLib){$("bibR").hidden=false;$("bibS").hidden=false}
+          const quitarExt=n=>String(n).replace(/\.[^.]*$/,"");
+          const nombreNota=n=>NOMBRES[((n%12)+12)%12]+" "+(Math.floor(n/12)-1);
+
+          /* ---------- Secciones del estilo ---------- */
+          function clasif(nombre){
+            const s=String(nombre).trim().toLowerCase();let m;
+            if(/^intro/.test(s)){m=s.match(/([a-d1-4])\s*$/);return {t:"intro",l:m?m[1].toUpperCase():"A"}}
+            if(/^main/.test(s)){m=s.match(/([a-d])\s*$/);return {t:"main",l:m?m[1].toUpperCase():"A"}}
+            if(/^fill/.test(s)){m=s.match(/([a-d])\s*([a-d])\s*$/);return {t:"fill",de:m?m[1].toUpperCase():"A",a:m?m[2].toUpperCase():"A"}}
+            if(/^end/.test(s)){m=s.match(/([a-d1-4])\s*$/);return {t:"final",l:m?m[1].toUpperCase():"A"}}
+            return {t:"otro"};
+          }
+          function clasificar(est){
+            const cl={intro:[],main:{},fill:[],final:[]};
+            est.secciones.forEach(x=>{
+              x.c=clasif(x.n);
+              if(x.c.t==="intro")cl.intro.push(x);
+              else if(x.c.t==="main"&&!cl.main[x.c.l])cl.main[x.c.l]=x;
+              else if(x.c.t==="fill")cl.fill.push(x);
+              else if(x.c.t==="final")cl.final.push(x);
+            });
+            return cl;
+          }
+          function fillPara(de,a){
+            const f=estilo.cl.fill;
+            return f.find(x=>x.c.de===de&&x.c.a===a)||f.find(x=>x.c.de===a&&x.c.a===a)||f.find(x=>x.c.a===a)||null;
+          }
+          const barTicks=()=>Math.max(1,Math.round(estilo.ppq*4*estilo.num/estilo.den));
+          const nBars=x=>Math.max(1,Math.ceil((x.fin-x.ini)/barTicks()));
+          function notasDe(x){
+            if(!x._n)x._n=estilo.notas.filter(n=>n.t>=x.ini&&n.t<x.fin).sort((p,q)=>p.t-q.t);
+            return x._n;
+          }
+          const bpmActual=()=>Math.min(280,Math.max(30,Number($("t").value)||estilo.tempo));
+
+          /* ---------- Carga del ritmo ---------- */
+          const SEQ={on:false,sec:null,bar:0,main:"A",accion:null,tim:null,fin:false,lista:[],idx:0,a:0,t0:0,seg:.01,tFin:0};
+          const MOT={modo:"",prog:{}};
+          async function abrirEstilo(nombre,tam,datos){
+            seqParar(false);estilo=null;$("s").innerHTML="";$("s").disabled=$("play").disabled=$("stop").disabled=true;
+            try{
+              estilo=leer(datos);estilo.cl=clasificar(estilo);
+              estilo.secciones.forEach((x,i)=>$("s").add(new Option(x.n,i)));
+              const letras=Object.keys(estilo.cl.main).sort();
+              if(!estilo.cl.main[SEQ.main])SEQ.main=letras[0]||"A";
+              const m=estilo.secciones.findIndex(x=>x===estilo.cl.main[SEQ.main]);$("s").value=Math.max(m,0);
+              $("t").value=estilo.tempo;$("s").disabled=$("play").disabled=$("stop").disabled=false;
+              const f=estilo.formato;
+              decir("Cargado: "+nombre+". Formato "+f+". "+(f==="SFF1"?"Es el formato que usa el PSR-E373.":f==="SFF2"?"Atención: el PSR-E373 no es compatible con SFF2.":"No se pudo confirmar la compatibilidad.")+" Tamaño: "+Math.ceil(tam/1024)+" KB."+(tam>51200?" Aviso: pesa más de 50 KB y teclados como el PSR-E373 no lo reconocerán.":"")+" Variaciones: "+(letras.join(", ")||"ninguna")+". Introducciones: "+estilo.cl.intro.length+". Finales: "+estilo.cl.final.length+".");
+              return true;
+            }catch(err){estilo=null;decir("No se pudo abrir: "+err.message+".");return false}
+          }
+          $("f").onchange=async e=>{
+            const a=e.target.files[0];if(!a)return;
+            await abrirEstilo(a.name,a.size,new Uint8Array(await a.arrayBuffer()));
+          };
+
+          /* ---------- Motor de sonido (tres destinos) ---------- */
+          function sonar(n,t,dur,prog){
+            const g=ctx.createGain(),v=n.v/127;g.connect(salida);
+            let o,largo;
+            if(n.c===8||n.c===9){
+              if(n.k===35||n.k===36){o=ctx.createOscillator();o.frequency.setValueAtTime(150,t);o.frequency.exponentialRampToValueAtTime(45,t+.15);o.connect(g);largo=.2;g.gain.setValueAtTime(v,t)}
+              else{o=ctx.createBufferSource();o.buffer=ruido;const f=ctx.createBiquadFilter();
+                const caja=n.k>=37&&n.k<=40,plato=[42,44,46,49,51,52,55,57,59].includes(n.k);
+                f.type=plato?"highpass":"bandpass";f.frequency.value=plato?7000:caja?1800:Math.min(6000,n.k*18);f.Q.value=plato||caja?1:5;
+                o.connect(f);f.connect(g);largo=[46,49,52,55,57].includes(n.k)?.4:caja?.15:.07;g.gain.setValueAtTime(v*(plato?.35:.8),t)}
+              g.gain.exponentialRampToValueAtTime(.001,t+largo);
+            }else{
+              o=ctx.createOscillator();const bajo=prog>=32&&prog<=39;
+              o.type=bajo?"triangle":(prog>=48&&prog<=95?"sawtooth":"triangle");
+              o.frequency.value=440*Math.pow(2,(n.k-69)/12);o.connect(g);largo=Math.max(.05,dur);
+              const nivel=v*(bajo?.5:o.type==="sawtooth"?.07:.18);
+              g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(nivel,t+.01);
+              g.gain.exponentialRampToValueAtTime(Math.max(.001,nivel*.3),t+largo);g.gain.linearRampToValueAtTime(0,t+largo+.04);largo+=.05;
+            }
+            o.start(t);o.stop(t+largo);
+          }
+          function motorAbrir(){
+            let m=$("rsal").value;
+            if(m==="midi"&&!midiOut)m="simple";
+            if(m==="sf2"&&!synthSf)m="simple";
+            MOT.modo=m;MOT.prog={};
+            if(m==="simple"){
+              ctx=new(window.AudioContext||window.webkitAudioContext)();ctx.resume();
+              salida=ctx.createDynamicsCompressor();salida.connect(ctx.destination);
+              ruido=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate);const d=ruido.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+            }else if(m==="sf2")synthSf.ctx.resume();
+          }
+          function aplicarProgs(x){
+            const pr={};estilo.progs.filter(q=>q.t<x.fin).forEach(q=>pr[q.c]=q.p);
+            Object.keys(pr).forEach(k=>{
+              const c=Number(k),cc=c===8?9:c,p=pr[k];
+              if(REC.on&&REC.ritmo&&cc!==9)recProg(cc,p);
+              if(MOT.modo==="midi"){if(cc!==9)midiOut.send([0xC0|cc,p])}
+              else if(MOT.modo==="sf2"){if(cc>=10)synthSf.setProgram(cc,0,p)}
+              else MOT.prog[c]=p;
+            });
+            if(MOT.modo==="sf2")synthSf.setProgram(9,128,0);
+          }
+          function motorNota(n,tAbs,dur){
+            const c=n.c===8?9:n.c,ahora=performance.now()/1000;
+            if(REC.on&&REC.ritmo)recOut(c,n.k,n.v,tAbs,dur);
+            if(MOT.modo==="midi"){
+              const ms=tAbs*1000;
+              midiOut.send([0x90|c,n.k,n.v],ms);midiOut.send([0x80|c,n.k,0],ms+dur*1000);
+            }else if(MOT.modo==="sf2"){
+              const S=synthSf,t=S.ctx.currentTime+(tAbs-ahora);
+              S.noteOn(c,n.k,n.v,t);if(c!==9)S.noteOff(c,n.k,t+dur);
+            }else if(ctx){
+              const t=ctx.currentTime+(tAbs-ahora);
+              sonar(n,Math.max(t,ctx.currentTime),dur,MOT.prog[n.c]||0);
+            }
+          }
+
+          /* ---------- Secuenciador en vivo ---------- */
+          function seqParar(aviso){
+            if(SEQ.tim){clearInterval(SEQ.tim);SEQ.tim=null}
+            const estaba=SEQ.on;SEQ.on=false;SEQ.fin=false;
+            if(MOT.modo==="midi")silenciarMidi();
+            else if(MOT.modo==="sf2"&&synthSf)synthSf.allOff(8);
+            if(ctx){ctx.close();ctx=null}
+            MOT.modo="";
+            if(estaba&&aviso)vivo("Ritmo detenido.");
+          }
+          function seqIniciar(x){
+            seqParar(false);
+            if(!estilo||!x)return;
+            const c=x.c||clasif(x.n);
+            if(c.t==="main")SEQ.main=c.l;
+            else if(!estilo.cl.main[SEQ.main])SEQ.main=Object.keys(estilo.cl.main).sort()[0]||"A";
+            SEQ.accion=null;SEQ.fin=false;SEQ.on=true;
+            motorAbrir();aplicarProgs(x);
+            cargarCompas(x,0,performance.now()/1000+.15);
+            planificar();SEQ.tim=setInterval(planificar,25);
+            vivo("Tocando "+x.n+".");
+          }
+          const LOOK=.1;
+          function cargarCompas(x,bar,t0){
+            const bt=barTicks(),a=x.ini+bar*bt,b=Math.min(x.fin,a+bt),seg=60/bpmActual()/estilo.ppq;
+            SEQ.sec=x;SEQ.bar=bar;SEQ.a=a;SEQ.t0=t0;SEQ.seg=seg;SEQ.tFin=t0+(b-a)*seg;
+            const l=[];
+            for(const n of notasDe(x)){if(n.t<a)continue;if(n.t>=b)break;l.push(n)}
+            SEQ.lista=l;SEQ.idx=0;
+          }
+          function planificar(){
+            if(!SEQ.on)return;
+            let g=0;
+            while(SEQ.on&&g++<40){
+              const ahora=performance.now()/1000;
+              while(SEQ.idx<SEQ.lista.length){
+                const n=SEQ.lista[SEQ.idx],t=SEQ.t0+(n.t-SEQ.a)*SEQ.seg;
+                if(t>ahora+LOOK)return;
+                SEQ.idx++;
+                emitir(n,t,Math.max(.03,Math.min(n.d,SEQ.sec.fin-n.t)*SEQ.seg));
+              }
+              if(SEQ.fin)return;
+              if(SEQ.tFin>ahora+LOOK)return;
+              const t0=SEQ.tFin;
+              siguiente();
+              if(SEQ.fin)return;
+              cargarCompas(SEQ.sec,SEQ.bar,t0);
+            }
+          }
+          function siguiente(){
+            const x=SEQ.sec,c=x.c||clasif(x.n),n=nBars(x);
+            const a=SEQ.accion;SEQ.accion=null;
+            if(a&&aplicarAccion(a,c))return;
+            if(SEQ.bar+1<n){SEQ.bar++;return}
+            if(c.t==="final"){seqFinal();return}
+            if(c.t==="main"){SEQ.bar=0;return}
+            const m=estilo.cl.main[SEQ.main];
+            if(m){SEQ.sec=m;SEQ.bar=0;aplicarProgs(m)}else SEQ.bar=0;
+          }
+          function aplicarAccion(a,c){
+            const cl=estilo.cl;
+            if(a==="fill"){
+              if(c.t!=="main")return false;
+              const f=fillPara(SEQ.main,SEQ.main);if(!f)return false;
+              SEQ.sec=f;SEQ.bar=0;return true;
+            }
+            if(a.indexOf("main:")===0){
+              const L=a.slice(5),m=cl.main[L];
+              if(!m||c.t==="final")return false;
+              if(c.t!=="main"){SEQ.main=L;return false}
+              if(L===SEQ.main)return aplicarAccion("fill",c);
+              const ant=SEQ.main;SEQ.main=L;
+              SEQ.sec=fillPara(ant,L)||m;SEQ.bar=0;aplicarProgs(SEQ.sec);return true;
+            }
+            if(a.indexOf("final:")===0){
+              const N=Number(a.slice(6)),f=cl.final[N-1]||cl.final[cl.final.length-1];
+              if(!f)return false;
+              SEQ.sec=f;SEQ.bar=0;aplicarProgs(f);return true;
+            }
+            return false;
+          }
+          function seqFinal(){
+            SEQ.fin=true;
+            const ms=Math.max(0,(SEQ.tFin-performance.now()/1000)*1000)+600;
+            setTimeout(()=>{if(SEQ.fin&&SEQ.on){seqParar(false);vivo("El ritmo terminó.")}},ms);
+          }
+          $("play").onclick=()=>{if(estilo)seqIniciar(estilo.secciones[$("s").value])};
+          $("stop").onclick=()=>{seqParar(true);decir("Detenido.")};
+
+
+          /* ---------- Acompañamiento automático (acordes) ---------- */
+          const PLANTILLAS=[["maj7",[0,4,7,11]],["m7",[0,3,7,10]],["7",[0,4,7,10]],["m7b5",[0,3,6,10]],["dim7",[0,3,6,9]],["mMaj7",[0,3,7,11]],["7sus4",[0,5,7,10]],["6",[0,4,7,9]],["m6",[0,3,7,9]],["maj",[0,4,7]],["min",[0,3,7]],["dim",[0,3,6]],["aug",[0,4,8]],["sus4",[0,5,7]],["sus2",[0,2,7]]];
+          const NOMBRE_TIPO={maj:"mayor",min:"menor",dim:"disminuido",aug:"aumentado",sus4:"suspendido cuarta",sus2:"suspendido segunda","6":"sexta",m6:"menor con sexta","7":"séptima",maj7:"mayor séptima",m7:"menor séptima",m7b5:"menor séptima bemol cinco",dim7:"disminuido séptima","7sus4":"séptima suspendido cuarta",mMaj7:"menor con séptima mayor"};
+          /* El ritmo está grabado sobre Do. Estas tablas cambian grados de la escala de Do según el tipo de acorde. */
+          const MAPA_TIPO={min:{4:3,11:10},m6:{4:3,11:10},m7:{4:3,11:10},mMaj7:{4:3},dim:{4:3,7:6,11:9},dim7:{4:3,7:6,11:9},m7b5:{4:3,7:6,11:10},aug:{7:8},sus4:{4:5},sus2:{4:2},"7":{11:10},"7sus4":{4:5,11:10}};
+          function detectar(notas){
+            if(!notas.length)return null;
+            const bajo=((Math.min.apply(null,notas)%12)+12)%12;
+            const pcs=Array.from(new Set(notas.map(n=>((n%12)+12)%12)));
+            const intentar=raiz=>{
+              const s=pcs.map(p=>(p-raiz+12)%12).sort((x,y)=>x-y).join(",");
+              for(const pl of PLANTILLAS)if(pl[1].join(",")===s)return pl[0];
+              return null;
+            };
+            let t=intentar(bajo);if(t)return {raiz:bajo,tipo:t};
+            for(const r of pcs){if(r===bajo)continue;t=intentar(r);if(t)return {raiz:r,tipo:t}}
+            if(pcs.length===1)return {raiz:bajo,tipo:"maj"};
+            const iv=new Set(pcs.map(p=>(p-bajo+12)%12));
+            let tipo;
+            if(iv.has(4))tipo=iv.has(10)?"7":iv.has(11)?"maj7":"maj";
+            else if(iv.has(3))tipo=iv.has(6)?"dim":iv.has(10)?"m7":"min";
+            else if(iv.has(5))tipo="sus4";else if(iv.has(2))tipo="sus2";else tipo="maj";
+            return {raiz:bajo,tipo};
+          }
+          const nombreAcorde=a=>NOMBRES[a.raiz]+" "+NOMBRE_TIPO[a.tipo];
+          const ACMP={modo:"zona",zona:54,acorde:null,mant:new Set(),sonar:false,tim:0,sync:false};
+          try{const g=JSON.parse(localStorage.getItem("acmp")||"{}");if(g.modo)ACMP.modo=g.modo;if(typeof g.zona==="number")ACMP.zona=g.zona;if(g.sonar)ACMP.sonar=true}catch(e){}
+          const guardarAcmp=()=>{try{localStorage.setItem("acmp",JSON.stringify({modo:ACMP.modo,zona:ACMP.zona,sonar:ACMP.sonar}))}catch(e){}};
+          function transponer(c,k){
+            const A=ACMP.acorde,pc=((k%12)+12)%12,oct=k-pc,mp=MAPA_TIPO[A.tipo];
+            const q=(mp&&mp[pc]!==undefined)?mp[pc]:pc;
+            let sh=A.raiz;if(sh>6)sh-=12;
+            return oct+q+sh;
+          }
+          function emitir(n,t,dur){
+            let k=n.k;
+            if(ACMP.modo!=="off"&&n.c!==8&&n.c!==9){
+              if(!ACMP.acorde)return;
+              k=transponer(n.c,n.k);
+              if(k<0||k>127)return;
+            }
+            motorNota({c:n.c,k:k,v:n.v},t,dur);
+          }
+          function actualizarAcorde(){
+            const a=detectar(Array.from(ACMP.mant));
+            if(!a)return;
+            ACMP.acorde=a;
+            $("acorde").textContent="Acorde actual: "+nombreAcorde(a)+".";
+            if(ACMP.sync&&!SEQ.on&&estilo){ACMP.sync=false;accion("start")}
+          }
+          function notaZona(on,a){
+            if(on){ACMP.mant.add(a);clearTimeout(ACMP.tim);ACMP.tim=setTimeout(actualizarAcorde,20)}
+            else ACMP.mant.delete(a);
+          }
+          $("acmp").value=ACMP.modo;$("acSonar").checked=ACMP.sonar;
+          const textoZona=()=>"Zona de acordes: hasta "+nombreNota(ACMP.zona)+" (nota "+ACMP.zona+").";
+          $("zonaest").textContent=textoZona();
+          $("acmp").onchange=()=>{ACMP.modo=$("acmp").value;ACMP.mant.clear();guardarAcmp()};
+          $("acSonar").onchange=()=>{ACMP.sonar=$("acSonar").checked;guardarAcmp()};
+          $("zonaBtn").onclick=()=>{
+            if(APR==="zona"){APR=null;$("zonaest").textContent="Cancelado. "+textoZona();return}
+            APR="zona";$("zonaest").textContent="Pulsa ahora la tecla más alta de la zona de acordes.";
+          };
+
+          /* ---------- Acciones (botones del teléfono y del teclado) ---------- */
+          const ACCIONES=[
+            ["start","Iniciar o detener el ritmo"],
+            ["main:A","Variación A"],["main:B","Variación B"],["main:C","Variación C"],["main:D","Variación D"],
+            ["fill","Relleno"],
+            ["final:1","Final 1"],["final:2","Final 2"],["final:3","Final 3"],
+            ["intro:1","Introducción 1"],["intro:2","Introducción 2"],["intro:3","Introducción 3"],
+            ["sync","Inicio con el primer acorde"],
+            ["rec","Empezar o parar la grabación de lo que toco"],
+            ["grab","Empezar o parar la grabación de un sonido para el sampler"],
+            ["ritmo-","Ritmo anterior"],["ritmo+","Ritmo siguiente"],
+            ["samp-","Sampler anterior"],["samp+","Sampler siguiente"]
+          ];
+          const etiqueta=a=>(ACCIONES.find(x=>x[0]===a)||[0,a])[1];
+          function accion(a){
+            if(a==="rec"){$("recBtn").onclick();return}
+            if(a==="grab"){$("grabBtn").onclick();return}
+            if(a==="ritmo+"||a==="ritmo-"){cambiarRitmo(a==="ritmo+"?1:-1);return}
+            if(a==="samp+"||a==="samp-"){cambiarSampler(a==="samp+"?1:-1);return}
+            if(!estilo){vivo("Primero carga un ritmo.");return}
+            if(a==="sync"){
+              ACMP.sync=!ACMP.sync;
+              vivo(ACMP.sync?"El ritmo empezará con el primer acorde.":"Inicio con el primer acorde desactivado.");return;
+            }
+            if(a==="start"){
+              if(SEQ.on){seqParar(true);return}
+              seqIniciar(estilo.cl.main[SEQ.main]||estilo.secciones[0]);return;
+            }
+            if(a.indexOf("main:")===0){
+              const L=a.slice(5);
+              if(!estilo.cl.main[L]){vivo("Este ritmo no tiene la variación "+L+".");return}
+              if(!SEQ.on){SEQ.main=L;vivo("Variación "+L+" lista. Pulsa Iniciar.");return}
+              SEQ.accion=a;vivo("Variación "+L+".");return;
+            }
+            if(a==="fill"){
+              if(!SEQ.on){vivo("Primero inicia el ritmo.");return}
+              SEQ.accion=a;vivo("Relleno.");return;
+            }
+            if(a.indexOf("final:")===0){
+              if(!SEQ.on){vivo("El ritmo no está sonando.");return}
+              if(!estilo.cl.final.length){vivo("Este ritmo no tiene final.");return}
+              SEQ.accion=a;vivo("Final "+a.slice(6)+".");return;
+            }
+            if(a.indexOf("intro:")===0){
+              if(SEQ.on){vivo("La introducción se usa al iniciar.");return}
+              const x=estilo.cl.intro[Number(a.slice(6))-1];
+              if(!x){vivo("Este ritmo no tiene la introducción "+a.slice(6)+".");return}
+              seqIniciar(x);return;
+            }
+          }
+          window.accionVivo=accion;
+          $("panel").innerHTML=ACCIONES.map(x=>'<button data-a="'+x[0]+'">'+x[1]+'</button>').join("");
+          $("panel").onclick=e=>{const b=e.target.closest&&e.target.closest("button");if(b&&b.dataset.a)accion(b.dataset.a)};
+
+          /* ---------- Carpetas (solo en la app) ---------- */
+          const LIB={r:{lista:[],i:-1,tok:0},s:{lista:[],i:-1,tok:0}};
+          const selLib=t=>$(t==="r"?"selR":"selS");
+          window.__carpeta=(tipo,lista,auto)=>{
+            const L=LIB[tipo];L.lista=lista;L.i=-1;
+            const sel=selLib(tipo);sel.innerHTML="";
+            lista.forEach((n,i)=>sel.add(new Option((i+1)+". "+quitarExt(n),i)));
+            sel.disabled=!lista.length;
+            $(tipo==="r"?"carRest":"carSest").textContent=lista.length?lista.length+(tipo==="r"?" ritmos":" samplers")+" en la carpeta.":"No se encontraron archivos "+(tipo==="r"?".sty":".sf2")+" en esa carpeta.";
+            if(!lista.length)return;
+            let i=0;
+            if(auto){try{i=Number(localStorage.getItem("ult_"+tipo))||0}catch(e){}}
+            cargarLib(tipo,Math.min(i,lista.length-1));
+          };
+          async function cargarLib(tipo,i){
+            const L=LIB[tipo];if(!L.lista.length)return false;
+            i=((i%L.lista.length)+L.lista.length)%L.lista.length;
+            L.i=i;const tok=++L.tok;selLib(tipo).value=i;
+            try{localStorage.setItem("ult_"+tipo,i)}catch(e){}
+            const nombre=L.lista[i];
+            try{
+              const ab=await (await fetch("/lib/"+tipo+"/"+i)).arrayBuffer();
+              if(tok!==L.tok)return false;
+              let ok;
+              if(tipo==="r")ok=await abrirEstilo(nombre,ab.byteLength,new Uint8Array(ab));
+              else ok=await abrirSf2(nombre,ab);
+              if(ok&&tok===L.tok)vivo((tipo==="r"?"Ritmo ":"Sampler ")+(i+1)+" de "+L.lista.length+": "+quitarExt(nombre)+".");
+              return ok;
+            }catch(e){vivo("No se pudo abrir "+nombre+".");return false}
+          }
+          async function cambiarRitmo(d){
+            const L=LIB.r;if(!L.lista.length){vivo("Primero elige una carpeta de ritmos.");return}
+            const estaba=SEQ.on,main=SEQ.main;
+            const ok=await cargarLib("r",L.i+d);
+            if(ok&&estaba&&estilo){if(estilo.cl.main[main])SEQ.main=main;seqIniciar(estilo.cl.main[SEQ.main]||estilo.secciones[0])}
+          }
+          async function cambiarSampler(d){
+            const L=LIB.s;if(!L.lista.length){vivo("Primero elige una carpeta de samplers.");return}
+            await cargarLib("s",L.i+d);
+          }
+          $("selR").onchange=()=>{cargarLib("r",Number($("selR").value))};
+          $("selS").onchange=()=>{cargarLib("s",Number($("selS").value))};
+          if(hayLib){
+            $("carR").onclick=()=>window.AndroidLib.elegirCarpeta("r");
+            $("carS").onclick=()=>window.AndroidLib.elegirCarpeta("s");
+            setTimeout(()=>{window.AndroidLib.cargarGuardada("r");window.AndroidLib.cargarGuardada("s")},300);
+          }
+
+          /* ---------- MIDI hacia/desde el teclado ---------- */
+          let midiAcc=null,midiOut=null,midiIn=null,synthSf=null,sfCtx=null;
+          const mdest=m=>$("mdest").textContent=m;
+          const rsalOpt=v=>[...$("rsal").options].find(o=>o.value===v);
+          function llenarPuertos(){
+            const so=$("mout"),si=$("min"),pO=midiOut?midiOut.id:null,pI=midiIn?midiIn.id:null;
+            so.innerHTML="";si.innerHTML="";
+            const sal=[...midiAcc.outputs.values()],ent=[...midiAcc.inputs.values()];
+            const mejor=(l,p)=>l.find(o=>o.id===p)||l.find(o=>/psr|yamaha|ypt/i.test(o.name||""))||l[0];
+            if(sal.length){
+              sal.forEach(o=>so.add(new Option(o.name||o.id,o.id)));
+              midiOut=mejor(sal,pO);so.value=midiOut.id;so.disabled=false;
+            }else{midiOut=null;so.add(new Option("No hay teclado",""));so.disabled=true}
+            if(ent.length){
+              ent.forEach(o=>si.add(new Option(o.name||o.id,o.id)));
+              midiIn=mejor(ent,pI);si.value=midiIn.id;si.disabled=false;
+            }else{midiIn=null;si.add(new Option("No hay teclado",""));si.disabled=true}
+            ent.forEach(i=>{i.onmidimessage=null});
+            if(midiIn)midiIn.onmidimessage=entradaMidi;
+            $("mtest").disabled=!midiOut;rsalOpt("midi").disabled=!midiOut;
+            if(!midiOut&&$("rsal").value==="midi")$("rsal").value="simple";
+            mdest(midiOut||midiIn?"Teclado listo: "+((midiOut||midiIn).name||"")+".":"No veo ningún teclado. Revisa el cable, enciende el teclado y pulsa Buscar de nuevo.");
+          }
+          $("mconn").onclick=async()=>{
+            if(!navigator.requestMIDIAccess){mdest("Este teléfono no permite usar MIDI.");return}
+            try{midiAcc=await navigator.requestMIDIAccess();}
+            catch(e){mdest("No se pudo usar MIDI: "+(e&&e.name?e.name:"permiso denegado")+". Revisa que el cable esté bien conectado y vuelve a intentarlo.");return}
+            midiAcc.onstatechange=llenarPuertos;llenarPuertos();
+          };
+          $("mout").onchange=()=>{if(MOT.modo==="midi")seqParar(true);midiOut=midiAcc&&midiAcc.outputs.get($("mout").value)||null};
+          $("min").onchange=()=>{
+            if(!midiAcc)return;
+            midiAcc.inputs.forEach(i=>{i.onmidimessage=null});
+            midiIn=midiAcc.inputs.get($("min").value)||null;if(midiIn)midiIn.onmidimessage=entradaMidi;
+          };
+          function silenciarMidi(){
+            if(!midiOut)return;
+            try{if(midiOut.clear)midiOut.clear()}catch(e){}
+            for(let c=0;c<16;c++){midiOut.send([0xB0|c,123,0]);midiOut.send([0xB0|c,120,0])}
+          }
+          $("mtest").onclick=()=>{
+            if(!midiOut)return;
+            const t=performance.now();
+            midiOut.send([0x90,60,90],t);midiOut.send([0x80,60,0],t+600);
+            mdest("Mandé un Do central al teclado. Si no lo oyes, sube el volumen del teclado o revisa el cable.");
+          };
+
+          /* ---------- Asignación de botones del teclado ---------- */
+          let MAPA={},APR=null;const ccAlto={};
+          try{MAPA=JSON.parse(localStorage.getItem("mapaMidi")||"{}")||{}}catch(e){MAPA={}}
+          const guardarMapa=()=>{try{localStorage.setItem("mapaMidi",JSON.stringify(MAPA))}catch(e){}};
+          function descr(k){
+            const n=Number(k.slice(1));
+            if(k[0]==="n")return "nota "+nombreNota(n);
+            if(k[0]==="c")return n===64?"pedal de sustain":n===66?"pedal sostenuto":n===67?"pedal suave":"control "+n;
+            return "cambio de sonido "+n;
+          }
+          function refrescarAsig(){
+            $("asig").innerHTML=ACCIONES.map(x=>{
+              const k=Object.keys(MAPA).find(q=>MAPA[q]===x[0]);
+              return '<button data-a="'+x[0]+'">Asignar: '+x[1]+" ("+(k?descr(k):"sin asignar")+")</button>";
+            }).join("");
+          }
+          refrescarAsig();
+          $("asig").onclick=e=>{
+            const b=e.target.closest&&e.target.closest("button");if(!b||!b.dataset.a)return;
+            const a=b.dataset.a;
+            if(APR===a){APR=null;$("asigest").textContent="Asignación cancelada.";return}
+            APR=a;
+            $("asigest").textContent="Pulsa ahora la tecla, pedal o botón del teclado para «"+etiqueta(a)+"». Si no hay teclado conectado, búscalo primero. Para cancelar, pulsa otra vez el mismo botón.";
+          };
+          $("asigBorrar").onclick=()=>{MAPA={};APR=null;guardarMapa();refrescarAsig();$("asigest").textContent="Asignaciones borradas."};
+          function asignar(a,k){
+            Object.keys(MAPA).forEach(q=>{if(q===k||MAPA[q]===a)delete MAPA[q]});
+            MAPA[k]=a;APR=null;guardarMapa();refrescarAsig();
+            $("asigest").textContent="Asignado: "+etiqueta(a)+" = "+descr(k)+".";
+          }
+          function entradaMidi(e){
+            const s=e.data[0],a=e.data[1],b=e.data[2]===undefined?0:e.data[2],t=s&0xF0;
+            if(s>=0xF0)return;
+            let k=null;
+            if(t===0x90&&b>0)k="n"+a;
+            else if(t===0xB0&&b>=64)k="c"+a;
+            else if(t===0xC0)k="p"+a;
+            if(APR==="zona"){
+              if(t===0x90&&b>0){ACMP.zona=a;APR=null;guardarAcmp();$("zonaest").textContent="Listo. "+textoZona()}
+              return;
+            }
+            if(k&&APR){asignar(APR,k);return}
+            if(k&&MAPA[k]){
+              if(k[0]==="c"){if(!ccAlto[a]){ccAlto[a]=true;accion(MAPA[k])}}
+              else accion(MAPA[k]);
+              return;
+            }
+            if(t===0xB0&&b<64){ccAlto[a]=false}
+            if((t===0x80||(t===0x90&&b===0))&&MAPA["n"+a])return;
+            if(REC.on)recIn(e.data);
+            const esNota=t===0x80||t===0x90;
+            if(esNota&&ACMP.modo!=="off"&&(ACMP.modo==="todo"||a<=ACMP.zona)){
+              notaZona(t===0x90&&b>0,a);
+              if(SEQ.on&&!ACMP.sonar)return;
+            }
+            if(!synthSf)return;
+            const can=$("mcan").value;
+            if(can!=="all"&&(s&15)!==Number(can))return;
+            if(t===0x90&&b>0){synthSf.ctx.resume();synthSf.noteOn(0,a,b)}
+            else if(t===0x80||(t===0x90&&b===0))synthSf.noteOff(0,a)
+            else if(t===0xB0&&a===64)synthSf.setSustain(0,b>=64)
+            else if(t===0xB0&&(a===123||a===120))synthSf.allOff(0)
+          }
+
+          /* ---------- Samplers SF2 ---------- */
+          const sfdec=m=>$("sfest").textContent=m;
+          async function abrirSf2(nombre,ab){
+            sfdec("Cargando "+nombre+"…");
+            try{
+              const sf=parseSf2(ab);
+              if(!sfCtx)sfCtx=new(window.AudioContext||window.webkitAudioContext)();
+              sfCtx.resume();
+              const viejo=synthSf;
+              if(viejo){viejo.allOff(0);setTimeout(()=>{try{viejo.master.disconnect()}catch(e){}},1500)}
+              synthSf=new Sf2Synth(sfCtx,sf);
+              synthSf.master.gain.value=Number($("sfv").value)/100;
+              const sel=$("sfi");sel.innerHTML="";
+              const lista=sf.presets.map((p,i)=>({p,i})).sort((x,y)=>(x.p.bank-y.p.bank)||(x.p.preset-y.p.preset));
+              lista.forEach(({p,i})=>sel.add(new Option((p.bank===128?"Batería ":"")+String(p.preset).padStart(3,"0")+" "+p.name+(p.bank&&p.bank!==128?" (banco "+p.bank+")":""),i)));
+              sel.disabled=false;sel.selectedIndex=0;sel.onchange();
+              $("sft").disabled=false;rsalOpt("sf2").disabled=false;
+              sfdec("Cargado: "+nombre+". "+sf.presets.length+" instrumentos.");
+              if(SEQ.on&&MOT.modo==="sf2")aplicarProgs(SEQ.sec);
+              return true;
+            }catch(err){sfdec("No se pudo abrir el SoundFont: "+err.message+".");return false}
+          }
+          $("sff").onchange=async e=>{
+            const a=e.target.files[0];if(!a)return;
+            await abrirSf2(a.name,await a.arrayBuffer());
+          };
+          function precargar(S,p){
+            const ids=[],vistos=new Set();let total=0;
+            for(let k=36;k<=96;k++)for(const z of resolver(S.sf,p,k,100)){
+              if(vistos.has(z.id))continue;vistos.add(z.id);
+              const n=Math.max(0,z.sh.end-z.sh.start);
+              if(total+n>20000000)continue;
+              total+=n;ids.push(z.id);
+            }
+            const tok=S.tok=(S.tok||0)+1;let i=0;
+            const paso=()=>{
+              if(S.tok!==tok)return;
+              const t0=performance.now();
+              while(i<ids.length&&performance.now()-t0<8)S.buffer(ids[i++]);
+              if(i<ids.length)setTimeout(paso,0);
+              else sfdec("Listo: "+p.name+".");
+            };
+            paso();
+          }
+          $("sfi").onchange=()=>{
+            if(!synthSf)return;
+            const p=synthSf.sf.presets[Number($("sfi").value)];
+            synthSf.allOff(0);synthSf.setProgram(0,p.bank,p.preset);
+            sfdec("Preparando "+p.name+"…");precargar(synthSf,p);
+          };
+          $("sfv").oninput=()=>{if(synthSf)synthSf.master.gain.value=Number($("sfv").value)/100};
+          $("sft").onclick=()=>{
+            if(!synthSf)return;synthSf.ctx.resume();
+            const d=synthSf.ch[0].bank===128;
+            synthSf.noteOn(0,d?38:60,90);
+            if(!d)synthSf.noteOff(0,60,synthSf.ctx.currentTime+.8);
+          };
+
+          /* ---------- Micrófono, archivos y almacenamiento ---------- */
+          async function pedirMic(){
+            if(window.AndroidLib&&window.AndroidLib.pedirMicrofono){
+              const ok=await new Promise(res=>{window.__micPermiso=res;window.AndroidLib.pedirMicrofono()});
+              if(!ok){const e=new Error("permiso");e.name="NotAllowedError";throw e}
+            }
+            if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){const e=new Error("sin mediaDevices");e.name="SinMedia";throw e}
+            return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+          }
+          function errorMic(e){
+            const n=e&&e.name;
+            if(n==="NotAllowedError"||n==="SecurityError")return "Android no dio permiso al micrófono. Abre Ajustes, Aplicaciones, Ritmos STY, Permisos, Micrófono, y elige Permitir solo mientras se usa la app.";
+            if(n==="NotFoundError")return "No se encontró ningún micrófono.";
+            if(n==="NotReadableError"||n==="AbortError")return "El micrófono está ocupado por otra aplicación.";
+            if(n==="SinMedia")return "Esta versión de la app no puede usar el micrófono en esta página.";
+            return "No se pudo usar el micrófono. Código: "+(n||"desconocido")+".";
+          }
+          function guardarArchivo(nombre,mime,bytes){
+            return new Promise(res=>{
+              if(window.AndroidLib&&window.AndroidLib.guardarComo){
+                let s="";for(let i=0;i<bytes.length;i+=0x8000)s+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000));
+                window.__guardado=ok=>res(ok);
+                window.AndroidLib.guardarComo(nombre,mime,btoa(s));
+              }else{
+                const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([bytes],{type:mime}));a.download=nombre;
+                document.body.appendChild(a);a.click();a.remove();res(true);
+              }
+            });
+          }
+          const IDB={db:null,
+            abrir(){return new Promise(res=>{try{
+              const r=indexedDB.open("ritmos",1);
+              r.onupgradeneeded=()=>{r.result.createObjectStore("samplers",{keyPath:"id",autoIncrement:true});r.result.createObjectStore("grab",{keyPath:"id",autoIncrement:true})};
+              r.onsuccess=()=>{IDB.db=r.result;res(true)};r.onerror=()=>res(false);
+            }catch(e){res(false)}})},
+            todos(s){return new Promise(res=>{if(!IDB.db)return res([]);try{const q=IDB.db.transaction(s).objectStore(s).getAll();q.onsuccess=()=>res(q.result||[]);q.onerror=()=>res([])}catch(e){res([])}})},
+            poner(s,o){return new Promise(res=>{if(!IDB.db)return res(false);try{const q=IDB.db.transaction(s,"readwrite").objectStore(s).put(o);q.onsuccess=()=>{if(o.id===undefined)o.id=q.result;res(true)};q.onerror=()=>res(false)}catch(e){res(false)}})},
+            borrar(s,id){return new Promise(res=>{if(!IDB.db||id===undefined)return res(false);try{const q=IDB.db.transaction(s,"readwrite").objectStore(s).delete(id);q.onsuccess=()=>res(true);q.onerror=()=>res(false)}catch(e){res(false)}})}
+          };
+
+          /* ---------- Sampler propio ---------- */
+          class MiSynth{
+            constructor(ctx,zonas){
+              this.ctx=ctx;this.propio=true;this.voces=[];
+              this.master=ctx.createGain();this.master.gain.value=.7;this.master.connect(ctx.destination);
+              this.ch=[];for(let i=0;i<16;i++)this.ch.push({bank:0,prog:0,sus:false});
+              this.zonas=zonas.map(z=>{
+                const b=ctx.createBuffer(1,z.data.length,z.sr);b.copyToChannel(z.data,0);
+                return {root:z.root,afin:z.afin||0,modo:z.modo,loop:!!z.loop,b};
+              });
+            }
+            setProgram(){}
+            elegir(key){
+              const u=this.zonas.find(z=>z.modo==="unica"&&z.root===key);if(u)return u;
+              let m=null,d=1e9;
+              for(const z of this.zonas)if(z.modo!=="unica"){const q=Math.abs(z.root-key);if(q<d){d=q;m=z}}
+              return m;
+            }
+            noteOn(c,key,vel,t){
+              const z=this.elegir(key);if(!z)return;
+              const ctx=this.ctx,when=Math.max(t||0,ctx.currentTime);
+              const src=ctx.createBufferSource();src.buffer=z.b;
+              src.playbackRate.value=z.modo==="unica"?1:Math.pow(2,(key-z.root)/12-z.afin/1200);
+              if(z.loop){src.loop=true;src.loopStart=0;src.loopEnd=z.b.duration}
+              const env=ctx.createGain(),amp=Math.pow(vel/127,1.4)*.9;
+              env.gain.setValueAtTime(0,when);env.gain.linearRampToValueAtTime(amp,when+.004);
+              src.connect(env);env.connect(this.master);
+              const v={c,key,src,env,rel:.12,released:false,pend:false,libre:z.modo==="unica"&&!z.loop};
+              src.onended=()=>{try{env.disconnect()}catch(e){}const i=this.voces.indexOf(v);if(i>=0)this.voces.splice(i,1)};
+              src.start(when);this.voces.push(v);
+              if(this.voces.length>64){const o=this.voces.find(x=>!x.released);if(o)this.soltar(o,ctx.currentTime,.05)}
+            }
+            soltar(v,t,rel){
+              if(v.released)return;v.released=true;
+              const r=rel||v.rel,g=v.env.gain;
+              try{g.cancelAndHoldAtTime?g.cancelAndHoldAtTime(t):g.cancelScheduledValues(t)}catch(e){}
+              g.setTargetAtTime(0,t,r/4);
+              try{v.src.stop(t+r+.1)}catch(e){}
+            }
+            noteOff(c,key,t){
+              const when=Math.max(t||0,this.ctx.currentTime);
+              for(const v of this.voces)if(v.c===c&&v.key===key&&!v.released&&!v.libre){
+                if(this.ch[c].sus&&!t)v.pend=true;else this.soltar(v,when);
+              }
+            }
+            setSustain(c,on){
+              this.ch[c].sus=on;
+              if(!on)for(const v of this.voces)if(v.c===c&&v.pend){v.pend=false;this.soltar(v,this.ctx.currentTime)}
+            }
+            allOff(cmin){const t=this.ctx.currentTime;for(const v of this.voces)if(v.c>=(cmin||0))this.soltar(v,t,.08)}
+          }
+          const SMP={lista:[],actual:null};
+          let TOMA=null;
+          const GR={on:false,s:null,c:null,p:null,trozos:[],n:0};
+          const misdec=m=>$("misEst").textContent=m;
+          const grdec=m=>$("grabEst").textContent=m;
+          (function(){const s=$("tomaRoot");for(let n=24;n<=96;n++)s.add(new Option(nombreNota(n)+" (nota "+n+")",n));s.value=60})();
+          function ctxSamp(){if(!sfCtx)sfCtx=new(window.AudioContext||window.webkitAudioContext)();sfCtx.resume();return sfCtx}
+          function pintarSamplers(sel){
+            const s=$("misSel");s.innerHTML="";
+            SMP.lista.forEach((m,i)=>s.add(new Option(m.nombre+", "+m.zonas.length+(m.zonas.length===1?" toma":" tomas"),i)));
+            s.disabled=!SMP.lista.length;
+            $("misBorrar").disabled=$("misQuitar").disabled=!SMP.lista.length;
+            if(sel!==undefined&&sel>=0)s.value=sel;
+          }
+          function usarSampler(i){
+            const m=SMP.lista[i];SMP.actual=m||null;
+            if(!m||!m.zonas.length){misdec(m?"El sampler "+m.nombre+" no tiene tomas todavía. Graba una y guárdala aquí.":"");return}
+            const c=ctxSamp(),viejo=synthSf;
+            if(viejo){try{viejo.allOff(0)}catch(e){}setTimeout(()=>{try{viejo.master.disconnect()}catch(e){}},1500)}
+            synthSf=new MiSynth(c,m.zonas);
+            synthSf.master.gain.value=Number($("sfv").value)/100;
+            $("sft").disabled=false;rsalOpt("sf2").disabled=false;
+            sfdec("Sampler propio: "+m.nombre+".");
+            misdec("Usando el sampler "+m.nombre+", "+m.zonas.length+(m.zonas.length===1?" toma.":" tomas."));
+          }
+          $("misSel").onchange=()=>usarSampler(Number($("misSel").value));
+          async function crearSampler(nombre){
+            const m={nombre:nombre||"Mi sampler "+(SMP.lista.length+1),zonas:[]};
+            SMP.lista.push(m);await IDB.poner("samplers",m);
+            pintarSamplers(SMP.lista.length-1);SMP.actual=m;return m;
+          }
+          $("misNuevo").onclick=async()=>{
+            const m=await crearSampler($("misNom").value.trim());$("misNom").value="";
+            misdec("Creado el sampler "+m.nombre+". Graba un sonido y guárdalo en él.");
+          };
+          $("misQuitar").onclick=async()=>{
+            const m=SMP.lista[Number($("misSel").value)];if(!m||!m.zonas.length){misdec("No hay tomas que quitar.");return}
+            m.zonas.pop();await IDB.poner("samplers",m);pintarSamplers(SMP.lista.indexOf(m));usarSampler(SMP.lista.indexOf(m));
+            misdec("Quitada la última toma de "+m.nombre+". Quedan "+m.zonas.length+".");
+          };
+          $("misBorrar").onclick=async()=>{
+            const i=Number($("misSel").value),m=SMP.lista[i];if(!m)return;
+            SMP.lista.splice(i,1);await IDB.borrar("samplers",m.id);
+            if(synthSf&&synthSf.propio&&SMP.actual===m){synthSf.allOff(0);synthSf=null;$("sft").disabled=true}
+            SMP.actual=null;pintarSamplers(SMP.lista.length?0:undefined);misdec("Sampler "+m.nombre+" borrado.");
+          };
+          function recortar(x,sr){
+            let pico=0;for(let i=0;i<x.length;i++){const a=Math.abs(x[i]);if(a>pico)pico=a}
+            if(pico<.004)return null;
+            const um=Math.max(.01,pico*.06);
+            let a=0,b=x.length-1;
+            while(a<x.length&&Math.abs(x[a])<um)a++;
+            while(b>a&&Math.abs(x[b])<um)b--;
+            a=Math.max(0,a-Math.round(sr*.01));b=Math.min(x.length-1,b+Math.round(sr*.05));
+            const y=new Float32Array(b-a+1),g=.9/pico;
+            for(let i=0;i<y.length;i++)y[i]=x[a+i]*g;
+            const f=Math.min(y.length,Math.round(sr*.01));
+            for(let i=0;i<f;i++){y[y.length-1-i]*=i/f;y[i]*=Math.min(1,i/(sr*.002))}
+            return y;
+          }
+          function detectarNota(y,sr){
+            const N=4096,fs=[];
+            if(y.length<N)return null;
+            for(const p of [.1,.25,.4,.55,.7]){
+              const a=Math.min(y.length-N,Math.floor(y.length*p));
+              const f=tono(y.subarray(a,a+N),sr);if(f>0)fs.push(f);
+            }
+            if(!fs.length)return null;
+            fs.sort((p,q)=>p-q);
+            const f=fs[Math.floor(fs.length/2)],la=Number($("aa").value)||440,m=69+12*Math.log2(f/la),r=Math.round(m);
+            return {root:Math.max(24,Math.min(96,r)),afin:Math.round((m-r)*100)};
+          }
+          async function grabarSonido(){
+            if(GR.on){
+              GR.on=false;
+              try{GR.p.disconnect();GR.s.getTracks().forEach(t=>t.stop())}catch(e){}
+              const sr=GR.c.sampleRate;try{GR.c.close()}catch(e){}
+              const x=new Float32Array(GR.n);let o=0;for(const t of GR.trozos){x.set(t,o);o+=t.length}
+              GR.trozos=[];$("grabBtn").textContent="Grabar sonido con el micrófono";
+              const y=recortar(x,sr);
+              if(!y){grdec("No se escuchó nada. Acerca el teléfono a la fuente del sonido y graba otra vez.");return}
+              const d=detectarNota(y,sr);
+              TOMA={data:y,sr,root:d?d.root:60,afin:d?d.afin:0,detectada:!!d};
+              $("tomaRoot").value=TOMA.root;$("tomaRoot").disabled=false;
+              $("tomaEsc").disabled=$("tomaGuardar").disabled=$("tomaWav").disabled=false;
+              grdec("Toma de "+(y.length/sr).toFixed(1)+" segundos. "+(d?"Nota detectada: "+nombreNota(d.root)+(Math.abs(d.afin)>5?", "+Math.abs(d.afin)+" centésimas "+(d.afin>0?"alta":"baja"):"")+".":"No se pudo detectar la nota, se usa Do 4. Cámbiala en la lista si lo sabes.")+" Escúchala y guárdala en el sampler.");
+              return;
+            }
+            let s;
+            try{s=await pedirMic()}catch(e){grdec(errorMic(e));return}
+            const c=new(window.AudioContext||window.webkitAudioContext)();c.resume();
+            const src=c.createMediaStreamSource(s),p=c.createScriptProcessor(4096,1,1),mudo=c.createGain();mudo.gain.value=0;
+            GR.s=s;GR.c=c;GR.p=p;GR.trozos=[];GR.n=0;GR.on=true;
+            p.onaudioprocess=e=>{
+              if(!GR.on)return;
+              const d=new Float32Array(e.inputBuffer.getChannelData(0));GR.trozos.push(d);GR.n+=d.length;
+              if(GR.n>c.sampleRate*12){$("grabBtn").onclick()}
+            };
+            src.connect(p);p.connect(mudo);mudo.connect(c.destination);
+            $("grabBtn").textContent="Detener la grabación";grdec("Grabando, máximo 12 segundos. Haz el sonido y pulsa Detener.");
+          }
+          $("grabBtn").onclick=grabarSonido;
+          $("tomaEsc").onclick=()=>{
+            if(!TOMA)return;const c=ctxSamp(),b=c.createBuffer(1,TOMA.data.length,TOMA.sr);b.copyToChannel(TOMA.data,0);
+            const s=c.createBufferSource();s.buffer=b;s.connect(c.destination);s.start();
+          };
+          $("tomaGuardar").onclick=async()=>{
+            if(!TOMA)return;
+            let m=SMP.lista[Number($("misSel").value)];
+            if(!m||$("misSel").disabled)m=await crearSampler($("misNom").value.trim());
+            const root=Number($("tomaRoot").value);
+            m.zonas.push({root,afin:root===TOMA.root?TOMA.afin:0,modo:$("tomaModo").value,loop:$("tomaLoop").checked,sr:TOMA.sr,data:TOMA.data});
+            const ok=await IDB.poner("samplers",m);
+            pintarSamplers(SMP.lista.indexOf(m));usarSampler(SMP.lista.indexOf(m));
+            misdec("Toma guardada en "+m.nombre+", nota "+nombreNota(root)+". Ya suena en el teclado. Tiene "+m.zonas.length+(m.zonas.length===1?" toma.":" tomas.")+(ok?"":" No se pudo guardar en el teléfono, se perderá al cerrar la app."));
+            TOMA=null;$("tomaEsc").disabled=$("tomaGuardar").disabled=$("tomaWav").disabled=true;
+          };
+          function wavDe(x,sr){
+            const b=new ArrayBuffer(44+x.length*2),v=new DataView(b);
+            const t=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
+            t(0,"RIFF");v.setUint32(4,36+x.length*2,true);t(8,"WAVEfmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+            v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);t(36,"data");v.setUint32(40,x.length*2,true);
+            for(let i=0;i<x.length;i++)v.setInt16(44+i*2,Math.max(-1,Math.min(1,x[i]))*32767,true);
+            return new Uint8Array(b);
+          }
+          $("tomaWav").onclick=async()=>{
+            if(!TOMA)return;
+            const ok=await guardarArchivo("Toma "+nombreNota(Number($("tomaRoot").value))+".wav","audio/wav",wavDe(TOMA.data,TOMA.sr));
+            grdec(ok?"Audio guardado.":"No se guardó el audio.");
+          };
+
+          /* ---------- Grabar lo que toco ---------- */
+          const REC={on:false,t0:0,ev:[],ritmo:true,lista:[],tim:0};
+          const tRec=t=>Math.max(0,t-REC.t0);
+          function recIn(d){
+            const t=d[0]&0xF0;
+            if(t<0x80||t>0xE0||(d[0]>=0xF0))return;
+            REC.ev.push([tRec(performance.now()/1000),Array.from(d).slice(0,t===0xC0||t===0xD0?2:3)]);
+          }
+          function recOut(c,k,v,tAbs,dur){
+            REC.ev.push([tRec(tAbs),[0x90|c,k,v]]);
+            REC.ev.push([tRec(tAbs+dur),[0x80|c,k,0]]);
+          }
+          function recProg(c,p){REC.ev.push([tRec(performance.now()/1000),[0xC0|c,p]])}
+          function recDur(s){const m=Math.floor(s/60),r=Math.round(s%60);return (m?m+" min ":"")+r+" s"}
+          function pintarGrab(sel){
+            const s=$("recSel");s.innerHTML="";
+            REC.lista.forEach((g,i)=>s.add(new Option(g.nombre+", "+recDur(g.dur),i)));
+            s.disabled=!REC.lista.length;$("recPlay").disabled=$("recExp").disabled=$("recDel").disabled=!REC.lista.length;
+            if(sel!==undefined&&sel>=0)s.value=sel;
+          }
+          $("recBtn").onclick=async()=>{
+            if(!REC.on){
+              REC.ev=[];REC.ritmo=$("recRitmo").checked;REC.t0=performance.now()/1000;REC.on=true;
+              if(SEQ.on&&estilo&&REC.ritmo){
+                const pr={};estilo.progs.filter(q=>q.t<SEQ.sec.fin).forEach(q=>pr[q.c]=q.p);
+                Object.keys(pr).forEach(k=>{const c=Number(k),cc=c===8?9:c;if(cc!==9)recProg(cc,pr[k])});
+              }
+              $("recBtn").textContent="Parar la grabación";
+              $("recEst").textContent="Grabando. Toca tu teclado. Para terminar pulsa Parar.";
+              vivo("Grabando.");
+              return;
+            }
+            REC.on=false;$("recBtn").textContent="Empezar a grabar";
+            const notas=REC.ev.filter(e=>(e[1][0]&0xF0)===0x90).length;
+            if(!notas){$("recEst").textContent="No se grabó ninguna nota. Revisa que el teclado esté conectado.";vivo("Grabación vacía.");return}
+            REC.ev.sort((p,q)=>p[0]-q[0]);
+            const dur=REC.ev[REC.ev.length-1][0];
+            const f=new Date(),m=["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
+            const g={nombre:"Grabación "+f.getDate()+" "+m[f.getMonth()]+" "+String(f.getHours()).padStart(2,"0")+"-"+String(f.getMinutes()).padStart(2,"0"),
+              fecha:f.getTime(),dur,bpm:estilo?bpmActual():120,num:estilo?estilo.num:4,den:estilo?estilo.den:4,ev:REC.ev};
+            REC.ev=[];REC.lista.unshift(g);
+            const ok=await IDB.poner("grab",g);
+            pintarGrab(0);
+            $("recEst").textContent="Grabación guardada: "+recDur(dur)+", "+notas+" notas."+(ok?"":" No se pudo guardar en el teléfono, se perderá al cerrar la app.");
+            vivo("Grabación guardada.");
+          };
+          function smfDe(g){
+            const PPQ=480,tps=PPQ*g.bpm/60,o=[];
+            const vlq=n=>{const r=[n&127];n>>=7;while(n){r.unshift((n&127)|128);n>>=7}return r};
+            const meta=(d,tipo,datos)=>{o.push(...vlq(d),0xFF,tipo,datos.length,...datos)};
+            const us=Math.round(60000000/g.bpm);
+            meta(0,0x51,[(us>>16)&255,(us>>8)&255,us&255]);
+            meta(0,0x58,[g.num,Math.round(Math.log2(g.den)),24,8]);
+            let prev=0;
+            const evs=g.ev.map(e=>[Math.round(e[0]*tps),e[1]]);
+            evs.sort((a,b)=>a[0]-b[0]||(((a[1][0]&0xF0)===0x80?0:1)-((b[1][0]&0xF0)===0x80?0:1)));
+            for(const [t,d] of evs){o.push(...vlq(t-prev),...d);prev=t}
+            meta(0,0x2F,[]);
+            const n=o.length;
+            return Uint8Array.from([0x4D,0x54,0x68,0x64,0,0,0,6,0,0,0,1,PPQ>>8,PPQ&255,0x4D,0x54,0x72,0x6B,(n>>>24)&255,(n>>>16)&255,(n>>>8)&255,n&255,...o]);
+          }
+          let recTim=0;
+          function recParar(){
+            clearTimeout(recTim);recTim=0;
+            if(midiOut)silenciarMidi();
+            if(synthSf)synthSf.allOff(0);
+            $("recPlay").textContent="Reproducir la grabación";
+          }
+          $("recPlay").onclick=()=>{
+            if(recTim){recParar();return}
+            const g=REC.lista[Number($("recSel").value)];if(!g)return;
+            if(!midiOut&&!synthSf){$("recEst").textContent="Para escuchar la grabación conecta el teclado o carga un sampler.";return}
+            const ahora=performance.now()/1000,base=ahora+.25;
+            for(const [t,d] of g.ev){
+              const at=base+t,tp=d[0]&0xF0,c=d[0]&15;
+              if(midiOut)midiOut.send(d,at*1000);
+              else{
+                const tc=synthSf.ctx.currentTime+(at-ahora);
+                if(tp===0x90&&d[2]>0)synthSf.noteOn(c,d[1],d[2],tc);
+                else if(tp===0x80||tp===0x90)synthSf.noteOff(c,d[1],tc);
+                else if(tp===0xC0&&!synthSf.propio)setTimeout(()=>synthSf.setProgram(c,c===9?128:0,d[1]),Math.max(0,(at-ahora)*1000));
+              }
+            }
+            $("recPlay").textContent="Detener la reproducción";
+            $("recEst").textContent="Reproduciendo "+g.nombre+".";
+            recTim=setTimeout(()=>{recParar();$("recEst").textContent="Terminó la reproducción."},(g.dur+1.2)*1000);
+          };
+          $("recExp").onclick=async()=>{
+            const g=REC.lista[Number($("recSel").value)];if(!g)return;
+            const ok=await guardarArchivo(g.nombre.replace(/[^A-Za-z0-9áéíóúñÁÉÍÓÚÑ \-]/g,"")+".mid","audio/midi",smfDe(g));
+            $("recEst").textContent=ok?"Archivo MIDI guardado.":"No se guardó el archivo.";
+          };
+          $("recDel").onclick=async()=>{
+            const i=Number($("recSel").value),g=REC.lista[i];if(!g)return;
+            recParar();REC.lista.splice(i,1);await IDB.borrar("grab",g.id);pintarGrab(REC.lista.length?0:undefined);
+            $("recEst").textContent="Grabación borrada.";
+          };
+          IDB.abrir().then(async()=>{
+            const s=await IDB.todos("samplers");
+            if(s.length){SMP.lista=s;pintarSamplers(0)}
+            const g=await IDB.todos("grab");
+            if(g.length){REC.lista=g.sort((a,b)=>b.fecha-a.fecha);pintarGrab(0)}
+          });
+
+          /* Metrónomo */
+          let mctx=null,mtim=null,msig=0,mbeat=0;
+          const mdec=m=>$("mest").textContent=m;
+          function mparar(){clearInterval(mtim);mtim=null;if(mctx){mctx.close();mctx=null}$("mgo").textContent="Iniciar metrónomo"}
+          function clic(t,acento){
+            const madera=$("msn").value==="madera",o=mctx.createOscillator(),g=mctx.createGain(),v=Number($("mv").value)/100;
+            o.type=madera?"triangle":"sine";
+            o.frequency.value=madera?(acento?900:650):(acento?660:500);
+            const nivel=v*(acento?1:.65)*.6,dur=madera?.05:.09;
+            g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(nivel,t+.004);g.gain.exponentialRampToValueAtTime(.0008,t+dur);
+            o.connect(g);g.connect(mctx.destination);o.start(t);o.stop(t+dur+.02);
+          }
+          function mbpm(){return Math.min(280,Math.max(30,Number($("mb").value)||100))}
+          $("mgo").onclick=()=>{
+            if(mtim){mparar();mdec("Metrónomo detenido.");return}
+            mctx=new(window.AudioContext||window.webkitAudioContext)();mctx.resume();
+            msig=Number($("mc").value);mbeat=0;let prox=mctx.currentTime+.1;
+            const paso=()=>{
+              while(prox<mctx.currentTime+.3){
+                clic(prox,msig>0&&mbeat%msig===0);mbeat++;prox+=60/mbpm();
+              }
+            };
+            paso();mtim=setInterval(paso,50);
+            $("mgo").textContent="Detener metrónomo";
+            mdec("Metrónomo en marcha a "+mbpm()+" pulsos por minuto.");
+          };
+          $("mm").onclick=()=>{$("mb").value=Math.max(30,mbpm()-5);mdec("Tempo "+$("mb").value+".")};
+          $("mp").onclick=()=>{$("mb").value=Math.min(280,mbpm()+5);mdec("Tempo "+$("mb").value+".")};
+          $("mc").onchange=()=>{msig=Number($("mc").value);mbeat=0};
+
+          /* Afinador: notas de referencia */
+          for(let m=48;m<=84;m++){
+            const n=nota(440*Math.pow(2,(m-69)/12),440);
+            $("an").add(new Option(n.nombre+" "+n.oct,m));
+          }
+          $("an").value=69;
+          let actx=null,aosc=null,ag=null;
+          const adec=m=>$("aest").textContent=m;
+          function aparar(){if(aosc){try{aosc.stop()}catch(e){}aosc=null}if(actx){actx.close();actx=null}$("ago").textContent="Tocar nota"}
+          $("ago").onclick=()=>{
+            if(aosc){aparar();adec("Nota detenida.");return}
+            const la=Number($("aa").value)||440,m=Number($("an").value),f=la*Math.pow(2,(m-69)/12);
+            actx=new(window.AudioContext||window.webkitAudioContext)();actx.resume();
+            aosc=actx.createOscillator();ag=actx.createGain();aosc.type="sine";aosc.frequency.value=f;
+            ag.gain.setValueAtTime(0,actx.currentTime);ag.gain.linearRampToValueAtTime(Number($("av").value)/100*.5,actx.currentTime+.05);
+            aosc.connect(ag);ag.connect(actx.destination);aosc.start();
+            $("ago").textContent="Detener nota";
+            const n=nota(f,la);adec("Sonando "+n.nombre+" "+n.oct+", "+f.toFixed(1)+" hertz.");
+          };
+          $("an").onchange=()=>{if(aosc){const la=Number($("aa").value)||440;aosc.frequency.value=la*Math.pow(2,(Number($("an").value)-69)/12)}};
+          $("av").oninput=()=>{if(ag)ag.gain.value=Number($("av").value)/100*.5};
+
+          /* Afinador con micrófono */
+          let micS=null,micC=null,micT=null,ultimo="",ultimoT=0,cuenta=0,yaSono=false,sinTono=0,pausaMic=0;
+          function campana(){
+            if(!$("achime").checked||!micC)return;
+            pausaMic=Date.now()+900;
+            const t=micC.currentTime;
+            [[1046.5,0],[1568,.14]].forEach(([fr,d])=>{
+              const o=micC.createOscillator(),g=micC.createGain();
+              o.type="sine";o.frequency.value=fr;
+              g.gain.setValueAtTime(0,t+d);g.gain.linearRampToValueAtTime(.18,t+d+.01);g.gain.exponentialRampToValueAtTime(.001,t+d+.25);
+              o.connect(g);g.connect(micC.destination);o.start(t+d);o.stop(t+d+.3);
+            });
+            try{if(navigator.vibrate)navigator.vibrate(120)}catch(e){}
+          }
+          function micParar(){clearInterval(micT);micT=null;if(micS){micS.getTracks().forEach(t=>t.stop());micS=null}if(micC){micC.close();micC=null}$("amic").textContent="Activar afinador con micrófono";$("alee").textContent=""}
+          $("amic").onclick=async()=>{
+            if(micS){micParar();adec("Afinador detenido.");return}
+            try{micS=await pedirMic()}catch(e){micS=null;adec(errorMic(e)+" Mientras tanto puedes usar las notas de referencia.");return}
+            micC=new(window.AudioContext||window.webkitAudioContext)();micC.resume();
+            const an=micC.createAnalyser();an.fftSize=4096;micC.createMediaStreamSource(micS).connect(an);
+            const buf=new Float32Array(an.fftSize);
+            $("amic").textContent="Detener afinador";adec("Afinador activo. Toca una nota sola.");
+            cuenta=0;yaSono=false;sinTono=0;pausaMic=0;
+            micT=setInterval(()=>{
+              if(Date.now()<pausaMic)return;
+              an.getFloatTimeDomainData(buf);
+              const f=tono(buf,micC.sampleRate);
+              if(f<0){if(++sinTono>4){cuenta=0;yaSono=false}return}
+              sinTono=0;
+              const n=nota(f,Number($("aa").value)||440);
+              if(Math.abs(n.cents)<=5){if(++cuenta>=3&&!yaSono){yaSono=true;campana()}}
+              else if(Math.abs(n.cents)>12){cuenta=0;yaSono=false}
+              const estado=Math.abs(n.cents)<=5?"afinado":(n.cents>0?n.cents+" centésimas alto":(-n.cents)+" centésimas bajo");
+              const txt=n.nombre+" "+n.oct+", "+estado;
+              const ahora=Date.now();
+              if(txt!==ultimo&&ahora-ultimoT>1200){ultimo=txt;ultimoT=ahora;$("alee").textContent=txt}
+            },150);
+          };
+
+          /* Abrir archivos desde el explorador (la app de Android los manda aquí) */
+          window.abrirExterno=async(nombre,b64)=>{
+            const bin=atob(b64),u=new Uint8Array(bin.length);
+            for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+            const f={name:nombre,size:u.length,arrayBuffer:async()=>u.buffer};
+            if(/\.sf2$/i.test(nombre))await $("sff").onchange({target:{files:[f]}});
+            else await $("f").onchange({target:{files:[f]}});
+          };
+          }
+          </script>
+          <script>try{if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(function(){})}catch(e){}</script>
+          </body>
+          </html>
+          FIN_ARCHIVO_9
+          base64 -d > app/src/main/res/drawable/ic_launcher.png <<'FIN_ICONO'
+          iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAIAAAB7GkOtAAAKhUlEQVR4Xu3dMW4cRxqA0ZHBc4iJ
+          E19BucFsLyLAmS8hZwZ8kc0IHUSJE+5BFovFAFxCtFejme7qKn7vxaOummLz/6ZJw3z3/sOnEwA9
+          P/TeMgD/JQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUA
+          AFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABB1F33fTO/P33+b
+          fo8L+PGXXxfYJQfxBAAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQ
+          JQAAUQIAECUAAFH+IAzr8UdOvuKP53AdTwAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFEC
+          ABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABB1F33fjPXn77/9/wV/
+          /OXXsTual7NiGAFgR9+cZc+eX5ktgbNiPAFge5fPstdu+bcruuX93vJv4XTyOwC2ZipdzllxLE8A
+          bMY4u5yzYgb+KyC2YaJdzlkxCQFgAyba5ZwV8xAAbmWiXc5ZMRUB4CYm2uWcFbMRAIAoAeB6PtJe
+          zlkxIQEAiBIAruQj7eWcFXMSAIAoAQCIEgCAKAEAiBIAgCgBAIgSAK501J/uOmrdWxy156PWZRUC
+          ABAlAFxv/AfM8StuZfzOx6/IcgQAIEoAuMnIj5kj19rDyP2PXIt1CQC3GjNrxqyytzHvYswqvAEC
+          wAb2njh7X3+kvd/L3tfnLREAtrHf3NnvykfZ7x3td2XepHfvP3x6k2+Mo2z4vz5+8+PMWXEsTwBs
+          bKupvdV1ZrbVe9zqOtR4AmBHV3zCzc4yZ8V4AsAI35xu2bn/mrNiGAEAiPI7AIAoAQCIEgCAKAEA
+          iBIAgCgBAIgSAIAoAQCIEgCAKAEAiBIAgCgBAIgSAIAoAQCIEgCAKAEAiBIAgCgBAIgSAIAoAQCI
+          EgCAKAEAiBIAgCgBAIgSAIAoAQCIEgCAKAEAiBIAgCgBAIgSAIAoAQCIEgCAKAEAiBIAgCgBAIgS
+          AIAoAQCIEgCAKAEAiBIAgCgBAIgSAIAoAQCIEgCAKAEAiBIAgCgBAIi6O+R9v//hn8/r/uvf//je
+          PXz5/PF7/8kl7u/vL3nZhZ6eni585e3W3fk3PTw8PL/m8fHxm68fY90Dt/Oznb49f/r5jyvuwBvn
+          4S2OCcAVdhr6Z9t+V7y85k732bN1d76odQ/czl86n8bm354vx9R1MRhsgR8Bffn8cbnpv+uAfgMX
+          X9QeM/QNfDUdy1/ae3BtYuoADDjBXe/d/R4vdnpq+cqAw1nIgNPYaYmdLvv6A/Xm1t35swFD7Bbz
+          BmDXT/27jubXNr+PN7/g3xm20OSGncPmC21+wWG3yro7f23ANLvOjL8DmPawAK5zHmuz/WJguieA
+          YdN/2OeLzZ821t35otY9cDu/0LCDGjbfLjRXAGY7HYBtTTXlJgrAVOcCsJN5Zt0sAZjnRAD2NsnE
+          myUAAAw2RQAmiSHAMDPMveMDMMMpAIx3+PQ7PgAAHEIAAA5z7EOAAABECQBAlAAARAkAQJQAAEQJ
+          AECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkA
+          QJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBA
+          lAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECU
+          AABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQA
+          AEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAA
+          RAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABE
+          CQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJ
+          AECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQFQ3AE9PTyO/5hsut+GlLjF4uQkN
+          PoENl9vwUpfYcLkNL3WJwcvNoxsAgLh0AIZlf/OFNr/g3xm20OSGncPmC21+wWG3yro7X0g6AKfT
+          iJtsp/t4p8u+NGCJhQw4jZ2W2OmyA26VdXe+inoA9m7Arnfwuhdf1LoHbud/addjWcLdErvc2/k+
+          uL+/33ChMffWujtf1LoHbucDHlmWIwD/882R/fDw8Pzqx8fHeb7Y6+58UeseuJ3zkh8BAUQJAECU
+          AABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQA
+          AEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAA
+          RAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABE
+          CQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJ
+          AECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkAQJQAAEQJAECUAABECQBAlAAARAkA
+          QJQAAEQJAMBhfvr5j8PWPgkAQNXxTwDHBhDgKIdPv+MDcDodfwoAgx0+/f0ICKBriicADwFAygwf
+          /+d6ApjkRAB2Nc+sm+UJ4GyecwHYw1RTbq4AaADwhk01/U+n092EZ30+oy+fP064N4ArzDb6z6Z7
+          Ang253kBfK9pp9mMTwBfNcCjALCoaUf/2dQBOPMTIWA5k4/+ZQLwMgNnngmACS0x9F969/7DpwnP
+          EYC9zftLYAB2JQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIA
+          ECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQ
+          JQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAl
+          AABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUA
+          AFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAA
+          UQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABR
+          AgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUf8BFKOou4x4
+          W2cAAAAASUVORK5CYII=
+          FIN_ICONO
+
+      - name: Compilar el APK
+        id: compilar
+        continue-on-error: true
+        shell: bash
+        run: gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Guardar copia del APK
+        if: steps.compilar.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ritmos-STY-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publicar el APK en Releases
+        if: steps.compilar.outcome == 'success'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v5-${{ github.run_number }}
+          name: Ritmos STY compilación v5-${{ github.run_number }}
+          body: Descarga app-debug.apk e instálalo en el teléfono.
+          files: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Preparar el texto del error
+        if: steps.compilar.outcome == 'failure'
+        shell: bash
+        run: |
+          {
+            echo "Errores de la compilación:"
+            echo
+            grep -E "error:" build.log | head -40 || true
+            echo
+            grep -A 25 "What went wrong" build.log | head -60 || true
+            echo
+            echo "Últimas líneas:"
+            tail -n 40 build.log
+          } > error.txt
+
+      - name: Publicar el error en Releases
+        if: steps.compilar.outcome == 'failure'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: error-${{ github.run_number }}
+          name: ERROR de compilación ${{ github.run_number }}
+          body_path: error.txt
+
+      - name: Marcar la compilación como fallida
+        if: steps.compilar.outcome == 'failure'
+        run: exit 1
